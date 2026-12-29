@@ -9,15 +9,20 @@ BloodDog 是一款**无后端、零数据库、严格只读**的轻量级 Active
 
 ## 一、快速启动浏览器分析端
 
-### 方式 A：单文件 HTML 双击直接打开（零服务、适合离线/内网）
+### 方式 A：直接双击根目录的 `bloodog.html`（推荐，零环境依赖）
 
-构建后会生成一个完全独立的单文件 `web/dist/index.html`（已内联全部 JS/CSS，无外部依赖），可直接拷贝到任意电脑，**双击用 Chrome / Edge / Firefox 直接打开（`file://` 协议）**，无需启动 Node 或 HTTP 服务器：
+仓库根目录已直接附带编译好的单文件前端 **[`bloodog.html`](./bloodog.html)**（已内联全部 JS/CSS，并适配 `file://` 协议，兼容 macOS Safari / Chrome / Edge / Firefox）：
+
+- **直接双击 `bloodog.html`** 即可在浏览器打开使用，无需安装 Node.js 或启动本地服务器。
+- 注意：**不要**直接打开 `web/index.html`（那是 Vite 开发源码入口，直接双击会白屏）。
+
+如需修改源码后重新编译更新 `bloodog.html`：
 
 ```bash
 cd web
 npm install
 npm run build
-# 生成的单文件位于 web/dist/index.html，直接双击即可打开使用
+cp dist/index.html ../bloodog.html
 ```
 
 ### 方式 B：开发调试模式
