@@ -18,6 +18,13 @@
  */
 import { gunzipSync, inflateSync, unzipSync, unzlibSync, zipSync } from 'fflate';
 import { extractIOCs, type ExtractedIOCs } from './irUtils';
+import { runStaticSolverStep } from './deobfSolver';
+import {
+  computePeAuthenticodeImageBytes,
+  verifyMachOCodeSignature,
+  verifyPeAuthenticode,
+  type SignatureVerificationResult,
+} from './signatureVerifier';
 import {
   createDemoMaliciousDocm,
   createDemoMaliciousLnk,
@@ -369,6 +376,7 @@ export interface SignatureInfo {
   entitlementsXml?: string;
   riskyEntitlements?: string[];
   rawSize?: number;
+  verification?: SignatureVerificationResult;
 }
 
 export interface BinaryInfo {
@@ -661,7 +669,7 @@ const PE_SUSPICIOUS_API_RULES: Array<{
   },
 ];
 
-function parsePE(bytes: Uint8Array, findings: ArtifactFinding[]): BinaryInfo | undefined {
+function parsePE(bytes: Uint8Array, findings: ArtifactFinding[], fileName = 'sample.exe'): BinaryInfo | undefined {
   if (bytes.length < 0x40 || bytes[0] !== 0x4d || bytes[1] !== 0x5a) return undefined;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const peOffset = dv.getUint32(0x3c, true);
@@ -986,6 +994,7 @@ function parsePE(bytes: Uint8Array, findings: ArtifactFinding[]): BinaryInfo | u
 
   // Parse Authenticode Security Directory (DataDirectory[4] uses FILE OFFSET!)
   const secDir = getDataDir(4);
+  const hashFns = { md5: computeMD5, sha1: computeSHA1, sha256: computeSHA256 };
   let signature: SignatureInfo = {
     signed: false,
     type: 'Unsigned',
@@ -998,22 +1007,59 @@ function parsePE(bytes: Uint8Array, findings: ArtifactFinding[]): BinaryInfo | u
   if (secDir.rva > 0 && secDir.size >= 8 && secDir.rva + secDir.size <= bytes.length) {
     const certBlob = bytes.subarray(secDir.rva + 8, secDir.rva + secDir.size);
     const parsedCert = parseDerCertMetadata(certBlob);
+    const verification = verifyPeAuthenticode(
+      bytes,
+      optOffset,
+      dataDirOffset,
+      secDir.rva,
+      secDir.size,
+      hashFns,
+      parsedCert.dates,
+      fileName,
+    );
     signature = {
       signed: true,
       type: 'Authenticode (PKCS#7)',
       statusLabel:
-        parsedCert.subjects.length > 0
-          ? `包含 Authenticode 签名 (${parsedCert.subjects[0]})`
-          : '包含 Authenticode PKCS#7 签名块（离线模式未联网校验证书链吊销状态）',
+        verification.integrityStatus === 'tampered'
+          ? 'Authenticode 完整性校验失败（签名后已被篡改！）'
+          : verification.integrityStatus === 'valid'
+            ? parsedCert.subjects.length > 0
+              ? `Authenticode ${verification.algorithm} 完整性校验通过 (${parsedCert.subjects[0]})`
+              : `Authenticode ${verification.algorithm} 完整性校验通过`
+            : parsedCert.subjects.length > 0
+              ? `包含 Authenticode 签名 (${parsedCert.subjects[0]})`
+              : '包含 Authenticode PKCS#7 签名块',
       subjects: parsedCert.subjects,
       issuers: parsedCert.issuers,
       dates: parsedCert.dates,
       rawSize: secDir.size,
+      verification,
     };
+    if (verification.integrityStatus === 'tampered') {
+      findings.push({
+        id: 'pe_sig_tampered',
+        severity: 'critical',
+        category: '数字签名防篡改',
+        mitre: 'T1553.002',
+        title: `Windows PE Authenticode ${verification.algorithm} 完整性校验失败（签名后被篡改！）`,
+        detail: `签名声明摘要 ${verification.expectedDigest} 与实际 PE 映像计算摘要 ${verification.computedDigest} 不一致，二进制已被修改！`,
+      });
+    } else if (verification.certExpired) {
+      findings.push({
+        id: 'pe_sig_expired',
+        severity: 'medium',
+        category: '数字签名',
+        mitre: 'T1553.002',
+        title: 'PE 数字签名证书已超过有效期',
+        detail: `证书时间节点：${parsedCert.dates.join(' → ')}（需结合时间戳与本地 signtool 复核）。`,
+      });
+    }
     if (secDir.rva + secDir.size > maxSectionEnd) {
       maxSectionEnd = secDir.rva + secDir.size;
     }
   } else {
+    signature.verification = verifyPeAuthenticode(bytes, optOffset, dataDirOffset, 0, 0, hashFns, [], fileName);
     findings.push({
       id: 'pe_unsigned',
       severity: 'medium',
@@ -1488,7 +1534,7 @@ function cpuNameMachO(cpuType: number): string {
   }
 }
 
-function parseMachO(bytes: Uint8Array, findings: ArtifactFinding[]): BinaryInfo | undefined {
+function parseMachO(bytes: Uint8Array, findings: ArtifactFinding[], fileName = 'sample.macho'): BinaryInfo | undefined {
   if (bytes.length < 32) return undefined;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magicBE = dv.getUint32(0, false);
@@ -1656,6 +1702,25 @@ function parseMachO(bytes: Uint8Array, findings: ArtifactFinding[]): BinaryInfo 
       const dataSize = u32(cmdOff + 12);
       if (dataOff > 0 && dataOff + dataSize <= slice.length) {
         signature = parseMachOCodeSignature(slice.subarray(dataOff, dataOff + dataSize), findings);
+        const verification = verifyMachOCodeSignature(
+          slice,
+          dataOff,
+          dataSize,
+          { md5: computeMD5, sha1: computeSHA1, sha256: computeSHA256 },
+          fileName,
+        );
+        signature.verification = verification;
+        if (verification.integrityStatus === 'tampered') {
+          signature.statusLabel = `macOS CodeSignature 完整性校验失败（签名后已被篡改！）`;
+          findings.push({
+            id: 'macho_sig_tampered',
+            severity: 'critical',
+            category: 'macOS 代码签名防篡改',
+            mitre: 'T1553.002',
+            title: `macOS Mach-O CodeDirectory (${verification.algorithm}) 哈希校验失败！`,
+            detail: verification.summary,
+          });
+        }
       }
     }
 
@@ -1675,6 +1740,13 @@ function parseMachO(bytes: Uint8Array, findings: ArtifactFinding[]): BinaryInfo 
     });
   }
   if (!signature.signed) {
+    signature.verification = verifyMachOCodeSignature(
+      slice,
+      0,
+      0,
+      { md5: computeMD5, sha1: computeSHA1, sha256: computeSHA256 },
+      fileName,
+    );
     findings.push({
       id: 'macho_unsigned',
       severity: 'high',
@@ -1917,8 +1989,22 @@ export function runDeobfuscationPipeline(rawInput: string): {
   let current = rawInput.trim();
   if (!current) return { layers, finalText: '' };
 
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 10; round++) {
     let changed = false;
+
+    // 0. Static Expression Solver (Env-var indexing, .Replace chains, -split octal/hex/dec, arithmetic [char], XOR loops)
+    const solved = runStaticSolverStep(current);
+    if (solved && solved.output !== current) {
+      current = solved.output;
+      layers.push({
+        step: layers.length + 1,
+        technique: solved.technique,
+        description: solved.description,
+        output: current,
+      });
+      changed = true;
+      continue;
+    }
 
     // 1. PowerShell backtick removal (e.g. I`E`X -> IEX, N`ew-O`bject -> New-Object)
     if (/`[A-Za-z0-9_.-]/.test(current) && !current.includes('```')) {
@@ -2491,9 +2577,9 @@ export function analyzeBinaryOrFile(
 
   // 1. Binary Executables (PE / ELF / Mach-O)
   let binary: BinaryInfo | undefined;
-  if (resolvedFormat === 'PE') binary = parsePE(bytes, findings);
+  if (resolvedFormat === 'PE') binary = parsePE(bytes, findings, fileName);
   else if (resolvedFormat === 'ELF') binary = parseELF(bytes, findings);
-  else if (resolvedFormat === 'Mach-O') binary = parseMachO(bytes, findings);
+  else if (resolvedFormat === 'Mach-O') binary = parseMachO(bytes, findings, fileName);
 
   // 2. Email (.eml)
   let email: EmailAnalysis | undefined;
@@ -3013,9 +3099,75 @@ export function createDemoWindowsPE(): { name: string; bytes: Uint8Array } {
   return { name: 'svchost_updater_sample.exe', bytes: buf };
 }
 
-/** Synthesize a structurally authentic macOS ARM64 Mach-O with LC_CODE_SIGNATURE + Entitlements XML */
+function hexToBytes(hex: string): Uint8Array {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+/** Synthesize a structurally authentic Authenticode-signed Windows PE64 with real SHA-256 SpcIndirectDataContent digest */
+export function createDemoSignedPE(): { name: string; bytes: Uint8Array } {
+  const base = createDemoWindowsPE().bytes;
+  const certOff = base.length; // 0x1000
+
+  // Build ASN.1 DER fragment inside WIN_CERTIFICATE:
+  // SpcIndirectDataContent OID + SHA-256 OID + NULL + OCTET STRING(32B digest placeholder) + CN/O/UTCTime DER cert attrs
+  const encoder = new TextEncoder();
+  const cnVal = encoder.encode('Contoso Security Updater');
+  const orgVal = encoder.encode('Contoso Software Corp');
+  const tStart = encoder.encode('250101000000Z');
+  const tEnd = encoder.encode('281231235959Z');
+
+  const prefix: number[] = [
+    // SpcIndirectDataContent OID 1.3.6.1.4.1.311.2.1.4
+    0x06, 0x0a, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x01, 0x04,
+    // DigestAlgorithmIdentifier: SHA-256 OID 2.16.840.1.101.3.4.2.1 + NULL
+    0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00,
+    // OCTET STRING tag + length 32
+    0x04, 0x20,
+  ];
+  const digestStartInPkcs7 = prefix.length;
+  const suffix: number[] = [
+    // X.509 CN (2.5.4.3)
+    0x06, 0x03, 0x55, 0x04, 0x03, 0x0c, cnVal.length, ...cnVal,
+    // X.509 O (2.5.4.10)
+    0x06, 0x03, 0x55, 0x04, 0x0a, 0x0c, orgVal.length, ...orgVal,
+    // UTCTime notBefore / notAfter
+    0x17, tStart.length, ...tStart,
+    0x17, tEnd.length, ...tEnd,
+  ];
+
+  const rawCertLen = 8 + prefix.length + 32 + suffix.length;
+  const alignedCertLen = Math.ceil(rawCertLen / 8) * 8;
+  const buf = new Uint8Array(certOff + alignedCertLen);
+  buf.set(base, 0);
+
+  const dv = new DataView(buf.buffer);
+  // PE64: peOffset = 0x80, optOffset = 0x98, dataDirOffset = 0x98 + 112 = 0x108
+  // DataDirectory[4] (Security Directory) = 0x108 + 32 = 0x128
+  dv.setUint32(0x128, certOff, true);
+  dv.setUint32(0x12c, alignedCertLen, true);
+
+  // WIN_CERTIFICATE header
+  dv.setUint32(certOff + 0, alignedCertLen, true);
+  dv.setUint16(certOff + 4, 0x0200, true); // WIN_CERT_REVISION_2_0
+  dv.setUint16(certOff + 6, 0x0002, true); // WIN_CERT_TYPE_PKCS_SIGNED_DATA
+
+  // Write ASN.1 prefix & suffix
+  buf.set(prefix, certOff + 8);
+  buf.set(suffix, certOff + 8 + digestStartInPkcs7 + 32);
+
+  // Compute REAL Authenticode SHA-256 over PE image excluding CheckSum, DataDirectory[4], and Certificate Table
+  const authImage = computePeAuthenticodeImageBytes(buf, 0x98, 0x108, certOff, alignedCertLen);
+  const digestHex = computeSHA256(authImage);
+  buf.set(hexToBytes(digestHex), certOff + 8 + digestStartInPkcs7);
+
+  return { name: 'contoso_signed_updater.exe', bytes: buf };
+}
+
+/** Synthesize a structurally authentic macOS ARM64 Mach-O with REAL SHA-256 CodeDirectory Page & Entitlements Hashes */
 export function createDemoMacOSMachO(): { name: string; bytes: Uint8Array } {
-  const buf = new Uint8Array(3072);
+  const buf = new Uint8Array(4096);
   const dv = new DataView(buf.buffer);
 
   // Mach-O 64-bit Header (Little-Endian)
@@ -3058,11 +3210,11 @@ export function createDemoMacOSMachO(): { name: string; bytes: Uint8Array } {
   writeStr(buf, off + 24, dylib2);
   off += sz3;
 
-  // Cmd 4: LC_CODE_SIGNATURE -> offset 0x700, size 0x480
+  // Cmd 4: LC_CODE_SIGNATURE -> offset 0x700, size 0x500
   dv.setUint32(off, 0x1d, true);
   dv.setUint32(off + 4, 16, true);
   dv.setUint32(off + 8, 0x700, true);
-  dv.setUint32(off + 12, 0x480, true);
+  dv.setUint32(off + 12, 0x500, true);
 
   // Embedded strings in __TEXT (0x200)
   writeStr(buf, 0x220, 'security find-generic-password -ga "Chrome Safe Storage"');
@@ -3073,35 +3225,52 @@ export function createDemoMacOSMachO(): { name: string; bytes: Uint8Array } {
   // Build authentic CS_SuperBlob at 0x700 (Big-Endian!)
   const sb = 0x700;
   dv.setUint32(sb + 0, 0xfade0cc0, false); // SuperBlob magic
-  dv.setUint32(sb + 4, 0x480, false);
+  dv.setUint32(sb + 4, 0x500, false);
   dv.setUint32(sb + 8, 2, false); // 2 blobs: CodeDirectory + Entitlements
   // Index 0: CodeDirectory at +0x20
   dv.setUint32(sb + 12, 0, false);
   dv.setUint32(sb + 16, 0x20, false);
-  // Index 1: Entitlements at +0x90
+  // Index 1: Entitlements at +0x150
   dv.setUint32(sb + 20, 5, false);
-  dv.setUint32(sb + 24, 0x90, false);
+  dv.setUint32(sb + 24, 0x150, false);
 
-  // CodeDirectory at sb + 0x20
+  // CodeDirectory at sb + 0x20 (length 0x120; hashOffset = 0x100; special slots -5..-1 at 0x60..0x100; code slot 0 at 0x100..0x120)
   const cd = sb + 0x20;
-  dv.setUint32(cd + 0, 0xfade0c02, false);
-  dv.setUint32(cd + 4, 0x60, false);
+  dv.setUint32(cd + 0, 0xfade0c02, false); // magic
+  dv.setUint32(cd + 4, 0x120, false); // length
   dv.setUint32(cd + 8, 0x20400, false); // version
-  dv.setUint32(cd + 12, 0x0002, false); // CS_ADHOC!
-  dv.setUint32(cd + 20, 0x34, false); // identOffset
-  writeStr(buf, cd + 0x34, 'com.apple.system.syncd-helper');
+  dv.setUint32(cd + 12, 0x0002, false); // CS_ADHOC
+  dv.setUint32(cd + 16, 0x100, false); // hashOffset (points to code slot 0)
+  dv.setUint32(cd + 20, 0x30, false); // identOffset
+  dv.setUint32(cd + 24, 5, false); // nSpecialSlots (slot -5 = Entitlements)
+  dv.setUint32(cd + 28, 1, false); // nCodeSlots
+  dv.setUint32(cd + 32, 0x700, false); // codeLimit (0..0x700 before LC_CODE_SIGNATURE)
+  buf[cd + 36] = 32; // hashSize = 32 (SHA-256)
+  buf[cd + 37] = 2; // hashType = 2 (SHA-256)
+  buf[cd + 38] = 0; // platform
+  buf[cd + 39] = 12; // pageSize = 2^12 = 4096
+  writeStr(buf, cd + 0x30, 'com.apple.system.syncd-helper');
 
-  // Entitlements XML at sb + 0x90
+  // Entitlements XML at sb + 0x150
   const entXml = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
   <key>com.apple.security.get-task-allow</key><true/>
   <key>com.apple.security.cs.disable-library-validation</key><true/>
   <key>com.apple.security.automation.apple-events</key><true/>
 </dict></plist>`;
-  const entOff = sb + 0x90;
+  const entOff = sb + 0x150;
+  const entLen = 8 + entXml.length;
   dv.setUint32(entOff + 0, 0xfade7171, false);
-  dv.setUint32(entOff + 4, 8 + entXml.length, false);
+  dv.setUint32(entOff + 4, entLen, false);
   writeStr(buf, entOff + 8, entXml);
+
+  // Populate REAL SHA-256 hashes into CodeDirectory:
+  // 1) Code page 0 (0..0x700) -> cd + 0x100
+  const page0Hash = hexToBytes(computeSHA256(buf.subarray(0, 0x700)));
+  buf.set(page0Hash, cd + 0x100);
+  // 2) Special Slot -5 (Entitlements blob 0xFADE7171) -> cd + 0x100 - 5*32 = cd + 0x60
+  const entHash = hexToBytes(computeSHA256(buf.subarray(entOff, entOff + entLen)));
+  buf.set(entHash, cd + 0x60);
 
   return { name: 'syncd_helper_arm64.macho', bytes: buf };
 }

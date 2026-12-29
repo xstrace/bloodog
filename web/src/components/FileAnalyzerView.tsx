@@ -35,6 +35,7 @@ import {
   createDemoMaliciousLnk,
   createDemoOfficeDocm,
   createDemoPhishingEml,
+  createDemoSignedPE,
   createDemoWindowsPE,
   type AnalysisProgress,
   type ArtifactAnalysisResult,
@@ -264,12 +265,21 @@ export function FileAnalyzerView({
             </button>
             <button
               onClick={() => {
+                const s = createDemoSignedPE();
+                pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), false);
+              }}
+              className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
+            >
+              已签名 PE (验签)
+            </button>
+            <button
+              onClick={() => {
                 const s = createDemoMacOSMachO();
                 pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), false);
               }}
               className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
             >
-              macOS Mach-O
+              macOS Mach-O (验签)
             </button>
           </div>
         </div>
@@ -636,20 +646,150 @@ export function FileAnalyzerView({
               <div className="space-y-5">
                 {active.binary && (
                   <div className="apple-card rounded-2xl p-5 space-y-3">
-                    <h3 className="text-[14.5px] font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
-                      <Fingerprint className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-                      数字签名与溯源特征
-                    </h3>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-[14.5px] font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                        <Fingerprint className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                        数字签名与防篡改校验
+                      </h3>
+                      {active.binary.signature.verification && (
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                          style={
+                            active.binary.signature.verification.integrityStatus === 'valid'
+                              ? { backgroundColor: 'var(--green-soft)', color: 'var(--green)' }
+                              : active.binary.signature.verification.integrityStatus === 'tampered'
+                                ? { backgroundColor: 'var(--red-soft)', color: 'var(--red)' }
+                                : active.binary.signature.verification.integrityStatus === 'adhoc_valid'
+                                  ? { backgroundColor: 'var(--amber-soft)', color: 'var(--amber)' }
+                                  : { backgroundColor: 'var(--orange-soft)', color: 'var(--orange)' }
+                          }
+                        >
+                          {active.binary.signature.verification.integrityStatus === 'valid'
+                            ? '完整性校验通过'
+                            : active.binary.signature.verification.integrityStatus === 'tampered'
+                              ? '签名后已被篡改!'
+                              : active.binary.signature.verification.integrityStatus === 'adhoc_valid'
+                                ? '页哈希完好 · Ad-Hoc'
+                                : active.binary.signature.verification.integrityStatus === 'unsigned'
+                                  ? '未签名'
+                                  : '结构未识别'}
+                        </span>
+                      )}
+                    </div>
+
                     <div
-                      className="p-3 rounded-xl text-[12.5px] font-medium"
+                      className="p-3 rounded-xl text-[12px] font-medium leading-relaxed"
                       style={
-                        active.binary.signature.signed && !active.binary.signature.flags?.includes('Ad-Hoc 临时自签')
-                          ? { backgroundColor: 'var(--green-soft)', color: 'var(--green)' }
-                          : { backgroundColor: 'var(--orange-soft)', color: 'var(--orange)' }
+                        active.binary.signature.verification?.integrityStatus === 'tampered'
+                          ? { backgroundColor: 'var(--red-soft)', color: 'var(--red)', border: '1px solid var(--red-border)' }
+                          : active.binary.signature.verification?.integrityStatus === 'valid'
+                            ? { backgroundColor: 'var(--green-soft)', color: 'var(--green)' }
+                            : active.binary.signature.verification?.integrityStatus === 'adhoc_valid'
+                              ? { backgroundColor: 'var(--amber-soft)', color: 'var(--amber)' }
+                              : { backgroundColor: 'var(--orange-soft)', color: 'var(--orange)' }
                       }
                     >
-                      {active.binary.signature.statusLabel}
+                      {active.binary.signature.verification?.summary || active.binary.signature.statusLabel}
                     </div>
+
+                    {/* Cryptographic Proof Details (PE Digest / Mach-O CodeDirectory Pages + Entitlements) */}
+                    {active.binary.signature.verification && (
+                      <div
+                        className="rounded-xl p-3 space-y-2 text-[11px]"
+                        style={{ backgroundColor: 'var(--bg-surface-alt)', border: '1px solid var(--border)' }}
+                      >
+                        {active.binary.signature.verification.algorithm && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span style={{ color: 'var(--text-tertiary)' }}>校验算法</span>
+                            <span className="font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
+                              {active.binary.signature.verification.algorithm}
+                            </span>
+                          </div>
+                        )}
+                        {active.binary.signature.verification.expectedDigest && (
+                          <div className="space-y-1">
+                            <div style={{ color: 'var(--text-tertiary)' }}>签名声明摘要 (Signed)</div>
+                            <code className="block font-mono text-[10.5px] break-all p-1.5 rounded" style={{ backgroundColor: 'var(--bg-code)', color: 'var(--text-primary)' }}>
+                              {active.binary.signature.verification.expectedDigest}
+                            </code>
+                            <div style={{ color: 'var(--text-tertiary)' }}>实际映像计算摘要 (Computed)</div>
+                            <code
+                              className="block font-mono text-[10.5px] break-all p-1.5 rounded"
+                              style={{
+                                backgroundColor: 'var(--bg-code)',
+                                color:
+                                  active.binary.signature.verification.integrityStatus === 'valid'
+                                    ? 'var(--green)'
+                                    : 'var(--red)',
+                              }}
+                            >
+                              {active.binary.signature.verification.computedDigest}
+                            </code>
+                          </div>
+                        )}
+                        {typeof active.binary.signature.verification.totalPages === 'number' && (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span style={{ color: 'var(--text-tertiary)' }}>CodeDirectory 代码页校验</span>
+                              <span
+                                className="font-mono font-semibold"
+                                style={{
+                                  color:
+                                    (active.binary.signature.verification.tamperedPages?.length || 0) === 0
+                                      ? 'var(--green)'
+                                      : 'var(--red)',
+                                }}
+                              >
+                                {active.binary.signature.verification.verifiedPages} / {active.binary.signature.verification.totalPages} 页匹配
+                              </span>
+                            </div>
+                            {active.binary.signature.verification.entitlementsVerified !== null &&
+                              active.binary.signature.verification.entitlementsVerified !== undefined && (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span style={{ color: 'var(--text-tertiary)' }}>Entitlements 槽 (-5) 校验</span>
+                                  <span
+                                    className="font-mono font-semibold"
+                                    style={{
+                                      color: active.binary.signature.verification.entitlementsVerified
+                                        ? 'var(--green)'
+                                        : 'var(--red)',
+                                    }}
+                                  >
+                                    {active.binary.signature.verification.entitlementsVerified ? 'SHA 完好匹配' : '已被篡改!'}
+                                  </span>
+                                </div>
+                              )}
+                          </div>
+                        )}
+                        <div className="pt-1.5 space-y-1.5" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+                          <div className="text-[10.5px] leading-relaxed" style={{ color: 'var(--text-tertiary)' }}>
+                            {active.binary.signature.verification.trustCaveat}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <code
+                              className="flex-1 font-mono text-[10.5px] truncate px-2 py-1 rounded"
+                              style={{ backgroundColor: 'var(--bg-code)', color: 'var(--text-secondary)' }}
+                              title={active.binary.signature.verification.cliVerifyCommand}
+                            >
+                              {active.binary.signature.verification.cliVerifyCommand}
+                            </code>
+                            <button
+                              onClick={() => copyText('sig_cli', active.binary!.signature.verification!.cliVerifyCommand)}
+                              className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                              style={{ color: 'var(--text-tertiary)' }}
+                              title="复制本机完整证书链复核命令"
+                            >
+                              {copiedKey === 'sig_cli' ? (
+                                <Check className="w-3.5 h-3.5" style={{ color: 'var(--green)' }} />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {active.binary.signature.identifier && (
                       <div className="text-[12px]">
                         <span style={{ color: 'var(--text-tertiary)' }}>Identifier: </span>
@@ -663,6 +803,11 @@ export function FileAnalyzerView({
                             {s}
                           </span>
                         ))}
+                      </div>
+                    )}
+                    {active.binary.signature.dates.length > 0 && (
+                      <div className="font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        证书时间：{active.binary.signature.dates.join(' → ')}
                       </div>
                     )}
                     {active.binary.pdbPath && (
