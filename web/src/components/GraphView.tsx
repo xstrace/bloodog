@@ -78,8 +78,17 @@ const NODE_SHAPES: Record<NodeType, string> = {
   Trust: 'diamond',
 };
 
-type LayoutName = 'dagre' | 'cose' | 'concentric' | 'breadthfirst';
+type LayoutName = 'smartDagre' | 'cose' | 'concentric' | 'breadthfirst' | 'grid';
 type PresetId = 'tier0_paths' | 'dangerous_acls' | 'delegation' | 'gpo_ou' | 'tier0_core';
+
+interface AclViewFilterState {
+  criticalOnly: boolean;
+  directOnly: boolean;
+  hideOwns: boolean;
+  tier0TargetsOnly: boolean;
+  sourceId: string;
+  limit: number;
+}
 
 interface EdgeFilters {
   acl: boolean;
@@ -179,9 +188,18 @@ export function GraphView({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
 
-  const [layoutName, setLayoutName] = useState<LayoutName>('dagre');
+  const [layoutName, setLayoutName] = useState<LayoutName>('smartDagre');
+  const [aclFilter, setAclFilter] = useState<AclViewFilterState>({
+    criticalOnly: false,
+    directOnly: false,
+    hideOwns: true,
+    tier0TargetsOnly: false,
+    sourceId: '',
+    limit: 25,
+  });
+  const [totalAclMatched, setTotalAclMatched] = useState<number>(0);
   const [showEdgeLabels, setShowEdgeLabels] = useState(true);
-  const [showLegend, setShowLegend] = useState(true);
+  const [showLegend, setShowLegend] = useState(false);
   const [edgeFilters, setEdgeFilters] = useState<EdgeFilters>({
     acl: true,
     delegation: true,
@@ -286,16 +304,47 @@ export function GraphView({
     onFocusHandled();
   }, [focusRequest, engine, onFocusHandled]);
 
-  const applyPreset = (id: PresetId) => {
-    const sub = engine.getPresetSubgraph(id);
-    setActivePreset(id);
+  const aclPrincipals = useMemo(
+    () =>
+      engine.getAclPrincipalSummary({
+        hideOwns: aclFilter.hideOwns,
+        directOnly: aclFilter.directOnly,
+        criticalOnly: aclFilter.criticalOnly,
+        tier0TargetsOnly: aclFilter.tier0TargetsOnly,
+      }),
+    [engine, aclFilter.hideOwns, aclFilter.directOnly, aclFilter.criticalOnly, aclFilter.tier0TargetsOnly],
+  );
+
+  // Recompute ACL preset view whenever ACL filter options change while in dangerous_acls mode
+  useEffect(() => {
+    if (activePreset !== 'dangerous_acls') return;
+    const sub = engine.getDangerousAclSubgraph(aclFilter);
     setVisibleNodeIds(sub.nodeIds);
     setVisibleEdgeIds(sub.edgeIds);
     setViewTitle(sub.title);
     setViewSubtitle(sub.description);
+    setTotalAclMatched(sub.totalMatchedEdges ?? sub.edgeIds.length);
+  }, [engine, activePreset, aclFilter]);
+
+  const applyPreset = (id: PresetId) => {
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setPathMessage(null);
+    setActivePreset(id);
+    if (id === 'dangerous_acls') {
+      const sub = engine.getDangerousAclSubgraph(aclFilter);
+      setVisibleNodeIds(sub.nodeIds);
+      setVisibleEdgeIds(sub.edgeIds);
+      setViewTitle(sub.title);
+      setViewSubtitle(sub.description);
+      setTotalAclMatched(sub.totalMatchedEdges ?? sub.edgeIds.length);
+      return;
+    }
+    const sub = engine.getPresetSubgraph(id);
+    setVisibleNodeIds(sub.nodeIds);
+    setVisibleEdgeIds(sub.edgeIds);
+    setViewTitle(sub.title);
+    setViewSubtitle(sub.description);
   };
 
   const handleRunPathSearch = () => {
@@ -570,26 +619,139 @@ export function GraphView({
     },
   ];
 
+  const fitGraphCleanly = (cy: Core) => {
+    if (cy.nodes().length === 0) return;
+    // Fit with generous breathing room so floating top-left status card never covers nodes
+    cy.fit(undefined, 110);
+    if (cy.zoom() > 1.05) {
+      cy.zoom({
+        level: 1.05,
+        renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+      });
+    }
+    cy.panBy({ x: 0, y: 20 });
+  };
+
+  const runSmartPackedDagre = (cy: Core) => {
+    const components = cy.elements().components();
+    if (components.length === 0) return;
+
+    interface PackedComp {
+      comp: cytoscape.CollectionReturnValue;
+      w: number;
+      h: number;
+      x1: number;
+      y1: number;
+      nodeCount: number;
+      hasTier0: boolean;
+    }
+
+    const laidOut: PackedComp[] = [];
+    for (const comp of components) {
+      if (comp.nodes().length === 1) {
+        comp.nodes().first().position({ x: 0, y: 0 });
+      } else {
+        comp
+          .layout({
+            name: 'dagre',
+            rankDir: 'LR',
+            rankSep: 185,
+            nodeSep: 76,
+            edgeSep: 28,
+            fit: false,
+            animate: false,
+          } as any)
+          .run();
+      }
+      let bb = comp.boundingBox({ includeLabels: true });
+      // If a single component is an extreme vertical star (e.g. 1 group -> 20 targets in real AD),
+      // arrange it radially with the hub in the center so it never forms a skinny unreadable vertical column.
+      if (comp.nodes().length >= 10 && bb.h > bb.w * 1.65) {
+        comp
+          .layout({
+            name: 'concentric',
+            fit: false,
+            animate: false,
+            minNodeSpacing: 64,
+            concentric: (n: any) => n.degree(),
+            levelWidth: () => 2,
+          } as any)
+          .run();
+        bb = comp.boundingBox({ includeLabels: true });
+      }
+      laidOut.push({
+        comp,
+        w: Math.max(bb.w, 140),
+        h: Math.max(bb.h, 96),
+        x1: bb.x1,
+        y1: bb.y1,
+        nodeCount: comp.nodes().length,
+        hasTier0: comp.nodes('[tier0 = "yes"]').length > 0,
+      });
+    }
+
+    // Put Tier-0 and richer chains first so the eye lands on high-value structures first
+    laidOut.sort(
+      (a, b) =>
+        Number(b.hasTier0) - Number(a.hasTier0) ||
+        b.nodeCount - a.nodeCount ||
+        b.w - a.w,
+    );
+
+    const colGap = 150;
+    const rowGap = 96;
+    const viewportW = cy.width() || 1200;
+    const viewportH = cy.height() || 720;
+    const aspect = Math.max(1.3, Math.min(2.2, viewportW / Math.max(360, viewportH)));
+
+    const totalArea = laidOut.reduce(
+      (acc, item) => acc + (item.w + colGap) * (item.h + rowGap),
+      0,
+    );
+    const maxSingleW = Math.max(...laidOut.map((i) => i.w));
+    const targetRowWidth = Math.max(maxSingleW, Math.sqrt(totalArea * aspect));
+
+    let cursorX = 0;
+    let cursorY = 0;
+    let rowMaxH = 0;
+
+    cy.batch(() => {
+      for (const item of laidOut) {
+        if (cursorX > 0 && cursorX + item.w > targetRowWidth) {
+          cursorX = 0;
+          cursorY += rowMaxH + rowGap;
+          rowMaxH = 0;
+        }
+        const dx = cursorX - item.x1;
+        const dy = cursorY - item.y1;
+        item.comp.nodes().forEach((n) => {
+          const pos = n.position();
+          n.position({ x: pos.x + dx, y: pos.y + dy });
+        });
+        cursorX += item.w + colGap;
+        rowMaxH = Math.max(rowMaxH, item.h);
+      }
+    });
+
+    fitGraphCleanly(cy);
+  };
+
   const runLayout = (cy: Core, name: LayoutName) => {
     const nodeCount = cy.nodes().length;
     if (nodeCount === 0) return;
+
+    if (name === 'smartDagre') {
+      runSmartPackedDagre(cy);
+      return;
+    }
+
     let opts: any;
-    if (name === 'dagre') {
-      opts = {
-        name: 'dagre',
-        rankDir: 'LR',
-        nodeSep: 52,
-        rankSep: 125,
-        edgeSep: 22,
-        padding: 96,
-        animate: true,
-        animationDuration: 360,
-      };
-    } else if (name === 'cose') {
+    if (name === 'cose') {
       opts = {
         name: 'cose',
-        idealEdgeLength: 130,
-        nodeOverlap: 24,
+        idealEdgeLength: 165,
+        nodeOverlap: 36,
+        nodeRepulsion: () => 12000,
         padding: 96,
         animate: true,
         animationDuration: 420,
@@ -599,16 +761,26 @@ export function GraphView({
       opts = {
         name: 'concentric',
         padding: 96,
-        minNodeSpacing: 52,
+        minNodeSpacing: 68,
         animate: true,
         animationDuration: 360,
         concentric: (n: any) => (n.data('tier0') === 'yes' ? 10 : n.degree()),
+      };
+    } else if (name === 'grid') {
+      opts = {
+        name: 'grid',
+        padding: 96,
+        avoidOverlap: true,
+        avoidOverlapPadding: 44,
+        condense: false,
+        animate: true,
+        animationDuration: 320,
       };
     } else {
       opts = {
         name: 'breadthfirst',
         directed: true,
-        spacingFactor: 1.35,
+        spacingFactor: 1.5,
         padding: 96,
         animate: true,
         animationDuration: 360,
@@ -816,6 +988,61 @@ export function GraphView({
         </div>
       </div>
 
+      {/* ACL Focus & Noise-Reduction Ribbon when in dangerous_acls preset */}
+      {activePreset === 'dangerous_acls' && (
+        <div className="px-4 py-2 bg-[#0d1425] border-b border-slate-800/90 flex flex-wrap items-center gap-2 text-xs z-20">
+          <span className="text-slate-400 font-medium shrink-0">ACL 降噪筛选：</span>
+          {[
+            { key: 'criticalOnly', label: '仅核心提权 (DCSync/GenericAll/WriteDacl)' },
+            { key: 'tier0TargetsOnly', label: '仅指向 Tier-0' },
+            { key: 'directOnly', label: '仅显式授权 (去继承)' },
+            { key: 'hideOwns', label: '隐藏 Owns 噪音' },
+          ].map((item) => {
+            const k = item.key as 'criticalOnly' | 'tier0TargetsOnly' | 'directOnly' | 'hideOwns';
+            const on = aclFilter[k];
+            return (
+              <button
+                key={item.key}
+                onClick={() => setAclFilter((prev) => ({ ...prev, [k]: !prev[k] }))}
+                className={`px-2.5 py-1 rounded-md border transition cursor-pointer ${
+                  on
+                    ? 'bg-rose-500/20 text-rose-200 border-rose-500/40'
+                    : 'bg-slate-900/80 text-slate-400 border-slate-800 hover:text-slate-200'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+
+          <select
+            value={aclFilter.sourceId}
+            onChange={(e) => setAclFilter((prev) => ({ ...prev, sourceId: e.target.value }))}
+            className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700/80 text-slate-200 max-w-[220px] focus:outline-none focus:border-cyan-500"
+            title="按授权主体聚焦查看，避免大规模域下节点过多"
+          >
+            <option value="">全部授权主体 ({aclPrincipals.length})</option>
+            {aclPrincipals.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name.split('@')[0]} ({p.edgeCount} 条)
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={aclFilter.limit}
+            onChange={(e) => setAclFilter((prev) => ({ ...prev, limit: Number(e.target.value) }))}
+            className="ml-auto px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700/80 text-slate-200 focus:outline-none focus:border-cyan-500"
+            title="限制同屏渲染边数以保证清晰可读"
+          >
+            <option value={25}>展示 Top 25 条 (推荐)</option>
+            <option value={50}>展示 Top 50 条</option>
+            <option value={100}>展示 Top 100 条</option>
+            <option value={0}>全部展示 ({totalAclMatched} 条)</option>
+          </select>
+        </div>
+      )}
+
       {/* Collapsible A -> B Path Finder Bar */}
       {showPathBar && (
         <div className="px-4 py-2.5 bg-[#0e1629] border-b border-slate-800 flex flex-wrap items-center gap-2.5 z-20">
@@ -1007,10 +1234,11 @@ export function GraphView({
               className="px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80 text-xs text-slate-200 focus:outline-none cursor-pointer"
               title="切换图谱布局算法"
             >
-              <option value="dagre">层级拓扑 (Dagre)</option>
-              <option value="cose">力导向 (COSE)</option>
-              <option value="concentric">同心圆布局</option>
-              <option value="breadthfirst">树状广度布局</option>
+              <option value="smartDagre">智能分块拓扑 (推荐)</option>
+              <option value="cose">力导向散开 (COSE)</option>
+              <option value="concentric">同心圆聚合</option>
+              <option value="breadthfirst">树状分层</option>
+              <option value="grid">网格平铺</option>
             </select>
 
             <button
@@ -1039,7 +1267,7 @@ export function GraphView({
               <ZoomOut className="w-4 h-4" />
             </button>
             <button
-              onClick={() => cyRef.current?.fit(undefined, 46)}
+              onClick={() => cyRef.current && fitGraphCleanly(cyRef.current)}
               className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
               title="适应画布"
             >

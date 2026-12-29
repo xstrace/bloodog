@@ -7,6 +7,65 @@ export interface SubgraphResult {
   edgeIds: string[];
   title: string;
   description: string;
+  totalMatchedEdges?: number;
+}
+
+export interface AclSubgraphOptions {
+  /** Only show highest-severity rights (DCSync, GenericAll, WriteDacl, WriteOwner, AllExtendedRights, WriteKeyCredentialLink) */
+  criticalOnly?: boolean;
+  /** Exclude inherited ACEs to focus on explicit direct delegations */
+  directOnly?: boolean;
+  /** Exclude noisy Owns edges */
+  hideOwns?: boolean;
+  /** Only show ACLs pointing to Tier-0 targets */
+  tier0TargetsOnly?: boolean;
+  /** Focus on a single ACL source principal ID */
+  sourceId?: string;
+  /** Max edges to display on canvas at once (0 = unlimited) */
+  limit?: number;
+}
+
+export interface AclPrincipalStat {
+  id: string;
+  name: string;
+  type: ADNode['type'];
+  edgeCount: number;
+  criticalCount: number;
+}
+
+const CRITICAL_ACL_TYPES = new Set([
+  'DCSync',
+  'GenericAll',
+  'WriteDacl',
+  'WriteOwner',
+  'AllExtendedRights',
+  'WriteKeyCredentialLink',
+]);
+
+function aclPriorityScore(edge: ADEdge, target?: ADNode): number {
+  let score = 40;
+  if (edge.type === 'DCSync') score = 100;
+  else if (CRITICAL_ACL_TYPES.has(edge.type)) score = 85;
+  else if (
+    edge.type === 'ForceChangePassword' ||
+    edge.type === 'WriteMembers' ||
+    edge.type === 'WriteAllowedToAct' ||
+    edge.type === 'WriteGPLink' ||
+    edge.type === 'AddSelf'
+  ) {
+    score = 70;
+  } else if (edge.type === 'GenericWrite' || edge.type === 'WriteSPN') {
+    score = 55;
+  } else if (edge.type === 'ReadLAPSPassword') {
+    score = 45;
+  } else if (edge.type === 'Owns') {
+    score = 25;
+  }
+
+  if (target?.tier0) score += 30;
+  if (target?.type === 'Domain' || target?.type === 'GPO') score += 15;
+  if (!edge.properties.inherited) score += 10;
+  return score;
 }
 
 export class ADGraphEngine {
@@ -406,28 +465,10 @@ export class ADGraphEngine {
     }
 
     if (presetId === 'dangerous_acls') {
-      for (const edge of this.snapshot.edges) {
-        if (isDangerousAclEdge(edge.type)) {
-          edgeIds.add(edge.id);
-          nodeIds.add(edge.source);
-          nodeIds.add(edge.target);
-        }
-      }
-      // Also include immediate group membership of ACL principals
-      for (const nid of Array.from(nodeIds)) {
-        for (const e of this.getInEdges(nid)) {
-          if (e.type === 'MemberOf' && nodeIds.size < 140) {
-            edgeIds.add(e.id);
-            nodeIds.add(e.source);
-          }
-        }
-      }
-      return {
-        nodeIds: Array.from(nodeIds),
-        edgeIds: Array.from(edgeIds),
-        title: '高危 DACL 权限控制拓扑',
-        description: '展示域内所有非默认高危 ACL 权限关系及其上游组成员来源',
-      };
+      return this.getDangerousAclSubgraph({
+        hideOwns: true,
+        limit: 25,
+      });
     }
 
     if (presetId === 'delegation') {
@@ -506,6 +547,102 @@ export class ADGraphEngine {
       edgeIds: Array.from(edgeIds),
       title: 'Tier-0 核心高价值资产与信任边界',
       description: '展示域控、Domain Admins、核心 GPO、域信任以及直接关联主体',
+    };
+  }
+
+  /**
+   * Summarize principals holding dangerous ACL edges, sorted by count & criticality.
+   */
+  getAclPrincipalSummary(opts: Pick<AclSubgraphOptions, 'hideOwns' | 'directOnly' | 'criticalOnly' | 'tier0TargetsOnly'> = {}): AclPrincipalStat[] {
+    const map = new Map<string, AclPrincipalStat>();
+    for (const edge of this.snapshot.edges) {
+      if (!isDangerousAclEdge(edge.type)) continue;
+      if (opts.hideOwns && edge.type === 'Owns') continue;
+      if (opts.directOnly && edge.properties.inherited) continue;
+      if (opts.criticalOnly && !CRITICAL_ACL_TYPES.has(edge.type)) continue;
+      const target = this.nodeMap.get(edge.target);
+      if (opts.tier0TargetsOnly && !target?.tier0) continue;
+
+      const src = this.nodeMap.get(edge.source);
+      if (!src) continue;
+      let stat = map.get(src.id);
+      if (!stat) {
+        stat = {
+          id: src.id,
+          name: src.name,
+          type: src.type,
+          edgeCount: 0,
+          criticalCount: 0,
+        };
+        map.set(src.id, stat);
+      }
+      stat.edgeCount++;
+      if (CRITICAL_ACL_TYPES.has(edge.type) || target?.tier0) {
+        stat.criticalCount++;
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.criticalCount - a.criticalCount || b.edgeCount - a.edgeCount || a.name.localeCompare(b.name),
+    );
+  }
+
+  /**
+   * Build a clean, risk-prioritized ACL control subgraph that stays legible
+   * even on large production Active Directory snapshots with hundreds of ACLs.
+   */
+  getDangerousAclSubgraph(opts: AclSubgraphOptions = {}): SubgraphResult {
+    const {
+      criticalOnly = false,
+      directOnly = false,
+      hideOwns = true,
+      tier0TargetsOnly = false,
+      sourceId = '',
+      limit = 25,
+    } = opts;
+
+    const candidates: { edge: ADEdge; score: number }[] = [];
+    for (const edge of this.snapshot.edges) {
+      if (!isDangerousAclEdge(edge.type)) continue;
+      if (hideOwns && edge.type === 'Owns') continue;
+      if (directOnly && edge.properties.inherited) continue;
+      if (criticalOnly && !CRITICAL_ACL_TYPES.has(edge.type)) continue;
+      if (sourceId && edge.source !== sourceId) continue;
+      const target = this.nodeMap.get(edge.target);
+      if (tier0TargetsOnly && !target?.tier0) continue;
+
+      candidates.push({ edge, score: aclPriorityScore(edge, target) });
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+    const totalMatched = candidates.length;
+    const selected = limit > 0 ? candidates.slice(0, limit) : candidates;
+
+    const nodeIds = new Set<string>();
+    const edgeIds = new Set<string>();
+    for (const { edge } of selected) {
+      edgeIds.add(edge.id);
+      nodeIds.add(edge.source);
+      nodeIds.add(edge.target);
+    }
+
+    const srcNode = sourceId ? this.nodeMap.get(sourceId) : undefined;
+    const title = srcNode
+      ? `高危 ACL 聚焦：${srcNode.name.split('@')[0]}`
+      : '高危 DACL 权限控制拓扑';
+    const descParts: string[] = [];
+    if (limit > 0 && totalMatched > limit) {
+      descParts.push(`按风险优先级展示 Top ${selected.length} / 共 ${totalMatched} 条高危 ACL`);
+    } else {
+      descParts.push(`共匹配 ${totalMatched} 条高危 ACL 控制关系`);
+    }
+    descParts.push('点击任意节点可按需“展开入向/出向”');
+
+    return {
+      nodeIds: Array.from(nodeIds),
+      edgeIds: Array.from(edgeIds),
+      title,
+      description: descParts.join(' · '),
+      totalMatchedEdges: totalMatched,
     };
   }
 
