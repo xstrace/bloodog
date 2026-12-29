@@ -91,10 +91,10 @@ while IFS= read -r line; do
     "$(json_str "$pargs")" "${pcpu:-0}" "${pmem:-0}" >> "$PROCS_JSON"
 done < "$PS_RAW"
 
-# 3. Network Connections via lsof
+# 3. Network Connections via lsof (+c 0 prevents 9-char process name truncation)
 echo "[3/7] 采集网络连接与监听端口 (lsof)..."
 LSOF_RAW="$WORK_DIR/raw/lsof_net.txt"
-lsof -i -n -P 2>/dev/null > "$LSOF_RAW" || true
+lsof -i -n -P +c 0 2>/dev/null > "$LSOF_RAW" || lsof -i -n -P 2>/dev/null > "$LSOF_RAW" || true
 CONNS_JSON="$WORK_DIR/conns.jsonl"
 : > "$CONNS_JSON"
 awk '

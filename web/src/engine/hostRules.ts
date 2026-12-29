@@ -6,28 +6,41 @@ import type {
   TimelineEntry,
 } from '../types/triage';
 
-export function isPrivateIp(ip: string): boolean {
-  if (!ip) return true;
+export function isPrivateIp(rawIp: string): boolean {
+  if (!rawIp) return true;
+  let ip = rawIp.trim();
+  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1);
+  if (/^::ffff:/i.test(ip)) ip = ip.slice(7);
+  const pct = ip.indexOf('%');
+  if (pct > 0) ip = ip.slice(0, pct);
+  const low = ip.toLowerCase();
   if (
-    ip === '0.0.0.0' ||
-    ip === '::' ||
-    ip === '::1' ||
-    ip === '*' ||
-    ip === '-' ||
-    ip.startsWith('127.') ||
-    ip.startsWith('10.') ||
-    ip.startsWith('192.168.') ||
-    ip.startsWith('169.254.') ||
-    ip.startsWith('fe80:') ||
-    ip.startsWith('fc') ||
-    ip.startsWith('fd')
+    low === '0.0.0.0' ||
+    low === '::' ||
+    low === '::1' ||
+    low === 'localhost' ||
+    low === '*' ||
+    low === '-' ||
+    low.startsWith('127.') ||
+    low.startsWith('10.') ||
+    low.startsWith('192.168.') ||
+    low.startsWith('169.254.') ||
+    low.startsWith('fe80:') ||
+    low.startsWith('fc') ||
+    low.startsWith('fd')
   ) {
     return true;
   }
-  const m = /^172\.(\d+)\./.exec(ip);
+  const m = /^172\.(\d+)\./.exec(low);
   if (m) {
     const second = Number(m[1]);
     if (second >= 16 && second <= 31) return true;
+  }
+  // RFC 6598 Shared Address Space (CGNAT / Tailscale / Overlay 100.64.0.0/10)
+  const m100 = /^100\.(\d+)\./.exec(low);
+  if (m100) {
+    const second = Number(m100[1]);
+    if (second >= 64 && second <= 127) return true;
   }
   return false;
 }
