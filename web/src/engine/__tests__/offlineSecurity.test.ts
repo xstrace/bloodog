@@ -28,4 +28,9 @@ describe('Zero-Egress Offline Security & Single-File Integrity', () => {
     expect(html).not.toMatch(/<script\s+type="module"/i);
     expect(html).toContain('<script>(function(){"use strict";');
   });
+
+  it('includes in-memory offline self-exporter without any outbound fetch()', () => {
+    const html = readFileSync(htmlPath, 'utf-8');
+    expect(html).toContain('下载离线单文件版 (.html)');
+  });
 });

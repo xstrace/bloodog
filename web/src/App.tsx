@@ -30,6 +30,7 @@ import { parseAnyEvidenceFile, validateHostTriage } from './engine/evidenceLoade
 import { ADGraphEngine } from './engine/graphEngine';
 import { runSecurityAudit } from './engine/riskRules';
 import { downloadHtmlReport } from './engine/reportExport';
+import { downloadStandaloneOfflineApp } from './engine/offlineSelfExport';
 import {
   analyzeFileWithProgress,
   MAX_BROWSER_FILE_BYTES,
@@ -512,6 +513,24 @@ export function App() {
           >
             <Wrench className="w-3.5 h-3.5" style={{ color: 'var(--orange-solid)' }} />
             <span>速查手册与全局反查</span>
+          </button>
+
+          <button
+            onClick={() => {
+              const res = downloadStandaloneOfflineApp('bloodog.html');
+              if (res.ok) {
+                const mb = ((res.sizeBytes || 0) / (1024 * 1024)).toFixed(2);
+                showToast(`已导出纯净离线版 bloodog.html (${mb} MB)，断网双击即可本地使用（不含当前分析数据）`);
+              } else {
+                showToast(res.reason || '无法导出离线单文件版');
+              }
+            }}
+            title="将当前完整工具保存为独立 HTML，断网双击即可本地使用（不含任何已上传的隐私数据）"
+            className="w-full px-2.5 py-1.5 rounded-lg text-[12px] font-medium flex items-center gap-2 transition cursor-pointer hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Download className="w-3.5 h-3.5" style={{ color: 'var(--green)' }} />
+            <span>下载离线单文件版 (.html)</span>
           </button>
 
           <button
