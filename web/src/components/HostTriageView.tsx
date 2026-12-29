@@ -881,12 +881,13 @@ export function HostTriageView({
 
   return (
     <div className="min-h-screen flex flex-col">
+      {/* Sticky Host Fleet + Sub-view Navigation Header (always accessible when scrolling!) */}
+      <div className="sticky top-0 z-20 apple-glass-bar">
       {/* Top Host Fleet Strip */}
       <div
         className="px-6 py-2.5 flex flex-wrap items-center gap-2"
         style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderBottom: '1px solid var(--border)',
+          borderBottom: '1px solid var(--border-subtle)',
         }}
       >
         <button
@@ -1003,7 +1004,6 @@ export function HostTriageView({
       <div
         className="px-6 py-2 flex items-center justify-between gap-2 overflow-x-auto"
         style={{
-          backgroundColor: 'var(--bg-surface-alt)',
           borderBottom: '1px solid var(--border)',
         }}
       >
@@ -1055,6 +1055,7 @@ export function HostTriageView({
             );
           })}
         </div>
+      </div>
       </div>
 
       {/* Main Content Body */}

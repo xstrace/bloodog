@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -54,6 +54,8 @@ export function TextAnalyzerView({ onHuntIoc }: TextAnalyzerViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [sizeAlert, setSizeAlert] = useState<string | null>(null);
+  const [autoAnalyzeOnPaste, setAutoAnalyzeOnPaste] = useState(true);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const runAnalysis = async (text: string, label = '文本与命令研判') => {
     setSizeAlert(null);
@@ -117,17 +119,77 @@ export function TextAnalyzerView({ onHuntIoc }: TextAnalyzerViewProps) {
     return { backgroundColor: 'var(--green-soft)', color: 'var(--green)' };
   };
 
+  const isEmptyCenter = !result && !manualOutput && !xorCandidates;
+
   return (
-    <div className="p-6 lg:p-7 max-w-[1440px] mx-auto space-y-5">
+    <div className="min-h-screen flex flex-col">
+      {/* Sticky Quick Bar once results are present (zero scroll-back needed!) */}
+      {result && (
+        <div className="sticky top-0 z-20 apple-glass-bar px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span
+              className="px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold"
+              style={verdictStyle(result.verdict)}
+            >
+              {result.verdictLabel} · {result.riskScore}/100
+            </span>
+            <span
+              className="px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              {result.detectedKind}
+            </span>
+            {result.layers.length > 0 && (
+              <span
+                className="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                style={{ backgroundColor: 'var(--purple-soft)', color: 'var(--purple)' }}
+              >
+                已剥离 {result.layers.length} 层
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => copy('sticky_final', result.finalText)}
+              className="apple-btn-secondary inline-flex items-center gap-1.5 px-3 py-1 text-[11.5px]"
+            >
+              {copiedId === 'sticky_final' ? <Check className="w-3.5 h-3.5" style={{ color: 'var(--green)' }} /> : <Copy className="w-3.5 h-3.5" />}
+              复制还原文本
+            </button>
+            <button
+              onClick={() => {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                setTimeout(() => {
+                  textareaRef.current?.focus();
+                  textareaRef.current?.select();
+                }, 150);
+              }}
+              className="apple-btn-primary inline-flex items-center gap-1.5 px-3 py-1 text-[11.5px]"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              粘贴新载荷
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div
+        className={
+          isEmptyCenter
+            ? 'flex-1 flex items-center justify-center p-6 lg:p-8'
+            : 'p-6 lg:p-7 max-w-[1440px] w-full mx-auto space-y-5'
+        }
+      >
+        <div className={isEmptyCenter ? 'w-full max-w-4xl space-y-5' : 'space-y-5'}>
       {/* Input Studio Card */}
-      <div className="apple-card rounded-2xl p-5 space-y-3.5">
+      <div className={`apple-card rounded-2xl ${isEmptyCenter ? 'p-6 lg:p-7' : 'p-5'} space-y-4`}>
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1
-              className="text-[17px] font-semibold tracking-tight flex items-center gap-2"
+              className="text-[18px] font-semibold tracking-tight flex items-center gap-2"
               style={{ color: 'var(--text-primary)' }}
             >
-              <Terminal className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+              <Terminal className="w-4.5 h-4.5" style={{ color: 'var(--accent)' }} />
               文本与命令深度分析
             </h1>
             <span
@@ -154,22 +216,46 @@ export function TextAnalyzerView({ onHuntIoc }: TextAnalyzerViewProps) {
         </div>
 
         <textarea
-          rows={6}
+          ref={textareaRef}
+          rows={isEmptyCenter ? 10 : 6}
           value={input}
           onChange={(e) => setInput(e.target.value)}
+          onPaste={(e) => {
+            if (!autoAnalyzeOnPaste) return;
+            const pasted = e.clipboardData?.getData('text') || '';
+            if (pasted.trim().length >= 8 && (!input.trim() || e.currentTarget.selectionEnd - e.currentTarget.selectionStart === input.length)) {
+              e.preventDefault();
+              setInput(pasted);
+              runAnalysis(pasted);
+            }
+          }}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
               e.preventDefault();
               runAnalysis(input);
             }
           }}
-          placeholder="粘贴任意混淆 PowerShell / Bash / CMD / Python / JS / PHP 载荷、HTTP 攻击请求、原始邮件头、JWT 令牌或海量告警日志（⌘/Ctrl + Enter 立即分析）..."
-          className="apple-input w-full p-3.5 font-mono text-[12.5px] leading-relaxed"
+          placeholder="直接粘贴任意混淆 PowerShell / Bash / CMD / Python / JS / PHP 载荷、HTTP 攻击请求、原始邮件头、JWT 令牌或海量告警日志（支持粘贴后立即自动分析，或按 ⌘/Ctrl + Enter）..."
+          className="apple-input w-full p-4 font-mono text-[13px] leading-relaxed"
         />
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="text-[11.5px] font-mono" style={{ color: 'var(--text-tertiary)' }}>
-            {stats.chars} 字符 · {stats.lines} 行
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="text-[11.5px] font-mono" style={{ color: 'var(--text-tertiary)' }}>
+              {stats.chars} 字符 · {stats.lines} 行
+            </span>
+            <label
+              className="inline-flex items-center gap-1.5 text-[11.5px] cursor-pointer select-none"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <input
+                type="checkbox"
+                checked={autoAnalyzeOnPaste}
+                onChange={(e) => setAutoAnalyzeOnPaste(e.target.checked)}
+                className="accent-[var(--accent)] cursor-pointer"
+              />
+              粘贴即自动分析
+            </label>
           </div>
 
           <div className="flex items-center gap-2">
@@ -774,6 +860,8 @@ export function TextAnalyzerView({ onHuntIoc }: TextAnalyzerViewProps) {
           )}
         </>
       )}
+        </div>
+      </div>
       <LoadingProgressOverlay
         visible={analyzing}
         title="正在深度解析长文本载荷"

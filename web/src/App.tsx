@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   Compass,
   Database,
   Download,
@@ -109,6 +110,9 @@ export function App() {
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<AnalysisProgress | null>(null);
+  const [globalDragging, setGlobalDragging] = useState(false);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+  const dragDepthRef = useRef(0);
   const globalSearchRef = useRef<HTMLInputElement>(null);
   const adFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -142,6 +146,87 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [module, adSnapshot]);
+
+  // Global scroll listener for Back-to-Top pill
+  useEffect(() => {
+    const onScroll = () => setShowBackToTop(window.scrollY > 360);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // Global full-window Drag & Drop so users NEVER have to scroll back to top to upload files!
+  const handleGlobalFileDrop = async (files: FileList) => {
+    if (!files || files.length === 0) return;
+    if (module === 'file') {
+      const newFiles: ArtifactAnalysisResult[] = [];
+      const errors: string[] = [];
+      try {
+        for (const f of Array.from(files)) {
+          if (f.size > MAX_BROWSER_FILE_BYTES) {
+            errors.push(`「${f.name}」超过浏览器 80 MB 分析上限`);
+            continue;
+          }
+          try {
+            const art = await analyzeFileWithProgress(f, (p) => setUploadProgress(p));
+            newFiles.push(art);
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : `${f.name} 解析失败`);
+          }
+        }
+        if (newFiles.length > 0) {
+          setArtifacts((prev) => [...newFiles, ...prev]);
+          setActiveArtifactId(newFiles[0].id);
+          showToast(`已完成 ${newFiles.length} 个文件的深度分析`);
+        }
+        if (errors.length > 0) showToast(errors[0]);
+      } finally {
+        setUploadProgress(null);
+      }
+      return;
+    }
+    await handleEvidenceUpload(files, module === 'host' ? 'host' : module === 'ad' ? 'ad' : undefined);
+  };
+
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      Boolean(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setGlobalDragging(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setGlobalDragging(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setGlobalDragging(false);
+      if (e.dataTransfer?.files?.length) {
+        handleGlobalFileDrop(e.dataTransfer.files);
+      }
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  });
 
   const globalResults = useMemo(() => {
     if (!engine || !globalQuery.trim()) return [];
@@ -837,6 +922,54 @@ export function App() {
         stage={uploadProgress?.stage || '处理中...'}
         percent={uploadProgress?.percent}
       />
+
+      {/* Global Full-Window Drag-and-Drop Overlay (drop anywhere without scrolling to top!) */}
+      {globalDragging && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-6 pointer-events-none backdrop-blur-[6px]"
+          style={{ backgroundColor: 'rgba(0, 122, 255, 0.08)' }}
+        >
+          <div
+            className="apple-card rounded-3xl px-12 py-10 text-center space-y-3 max-w-md"
+            style={{
+              border: '2px dashed var(--accent)',
+              boxShadow: '0 24px 64px rgba(0,0,0,0.18)',
+            }}
+          >
+            <div
+              className="w-16 h-16 mx-auto rounded-2xl flex items-center justify-center"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              <FileUp className="w-8 h-8" />
+            </div>
+            <div className="text-[18px] font-bold" style={{ color: 'var(--text-primary)' }}>
+              松开鼠标，立即离线本地分析
+            </div>
+            <div className="text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+              {module === 'file'
+                ? '将作为待分析样本导入「文件分析」（支持二进制 / 邮件 / Office / PDF / ZIP / LNK）'
+                : '自动识别主机取证包 (.zip) · AD 域快照 (.json.gz) · 或任意可疑样本文件'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Back-to-Top Button */}
+      {showBackToTop && (
+        <button
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="回到顶部"
+          className="fixed bottom-5 right-5 z-30 apple-glass-bar inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[12px] font-semibold cursor-pointer transition hover:scale-105"
+          style={{
+            color: 'var(--text-primary)',
+            border: '1px solid var(--border-strong)',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
+          }}
+        >
+          <ArrowUp className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+          回到顶部
+        </button>
+      )}
 
       {/* Apple Floating Toast Feedback */}
       {toast && (

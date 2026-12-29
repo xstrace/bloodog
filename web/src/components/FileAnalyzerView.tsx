@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -21,6 +21,7 @@ import {
   Link2,
   Lock,
   Mail,
+  Plus,
   Search,
   Shield,
   ShieldAlert,
@@ -105,6 +106,21 @@ export function FileAnalyzerView({
     () => artifacts.find((a) => a.id === activeId) || artifacts[0] || null,
     [artifacts, activeId],
   );
+
+  // Support Ctrl/Cmd+V pasting files directly into File Analysis
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      const files = e.clipboardData?.files;
+      if (files && files.length > 0) {
+        e.preventDefault();
+        handleFilesUpload(files);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  });
 
   const copyText = (key: string, value: string) => {
     navigator.clipboard?.writeText(value);
@@ -203,133 +219,261 @@ export function FileAnalyzerView({
     return null;
   }, [active]);
 
-  return (
-    <div className="p-6 lg:p-7 max-w-[1440px] mx-auto space-y-5">
-      {/* Compact Dropzone + Demo Samples Strip */}
-      <div className="apple-card rounded-2xl p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <h1
-              className="text-[17px] font-semibold tracking-tight flex items-center gap-2"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              <FileSearch className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+  const demoButtons = (
+    <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11.5px]">
+      <span style={{ color: 'var(--text-tertiary)' }}>演示样本：</span>
+      <button
+        onClick={() => {
+          const s = createDemoPhishingEml();
+          pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), true);
+        }}
+        className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
+      >
+        钓鱼邮件 (.eml)
+      </button>
+      <button
+        onClick={() => {
+          const s = createDemoOfficeDocm();
+          pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), true);
+        }}
+        className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
+      >
+        宏病毒 Word (.docm)
+      </button>
+      <button
+        onClick={() => {
+          const s = createDemoMaliciousLnk();
+          pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), true);
+        }}
+        className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
+      >
+        恶意快捷方式 (.lnk)
+      </button>
+      <button
+        onClick={() => {
+          const s = createDemoWindowsPE();
+          pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), false);
+        }}
+        className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
+      >
+        Windows PE64
+      </button>
+      <button
+        onClick={() => {
+          const s = createDemoSignedPE();
+          pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), false);
+        }}
+        className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
+      >
+        已签名 PE (验签)
+      </button>
+      <button
+        onClick={() => {
+          const s = createDemoMacOSMachO();
+          pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), false);
+        }}
+        className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
+      >
+        macOS Mach-O (验签)
+      </button>
+    </div>
+  );
+
+  const hiddenFileInput = (
+    <input
+      ref={fileInputRef}
+      type="file"
+      multiple
+      className="hidden"
+      onChange={(e) => {
+        handleFilesUpload(e.target.files);
+        e.target.value = '';
+      }}
+    />
+  );
+
+  // EMPTY STATE: Spacious vertically & horizontally centered upload workspace!
+  if (!active) {
+    return (
+      <div className="min-h-[calc(100vh-24px)] flex items-center justify-center p-6 lg:p-8">
+        {hiddenFileInput}
+        <div className="w-full max-w-3xl apple-card rounded-2xl p-7 lg:p-8 space-y-6">
+          <div className="text-center space-y-2">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-medium" style={{ backgroundColor: 'var(--green-soft)', color: 'var(--green)' }}>
+              <Lock className="w-3 h-3" />
+              纯浏览器内存静态解析 · 零上传 · 支持递归剥离附件
+            </div>
+            <h1 className="text-[22px] font-bold tracking-tight flex items-center justify-center gap-2" style={{ color: 'var(--text-primary)' }}>
+              <FileSearch className="w-5 h-5" style={{ color: 'var(--accent)' }} />
               全格式文件深度静态分析
             </h1>
-            <span
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium"
-              style={{ backgroundColor: 'var(--green-soft)', color: 'var(--green)' }}
-            >
-              <Lock className="w-3 h-3" />
-              浏览器内存本地解析 · 支持递归剥离附件
-            </span>
+            <p className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
+              拖入屏幕任意位置、点击下方上传区，或直接按 <kbd className="px-1.5 py-0.5 rounded font-mono text-[11px]" style={{ backgroundColor: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>⌘/Ctrl + V</kbd> 粘贴文件
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-            <span style={{ color: 'var(--text-tertiary)' }}>演示样本：</span>
-            <button
-              onClick={() => {
-                const s = createDemoPhishingEml();
-                pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), true);
-              }}
-              className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
-            >
-              钓鱼邮件 (.eml)
-            </button>
-            <button
-              onClick={() => {
-                const s = createDemoOfficeDocm();
-                pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), true);
-              }}
-              className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
-            >
-              宏病毒 Word (.docm)
-            </button>
-            <button
-              onClick={() => {
-                const s = createDemoMaliciousLnk();
-                pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), true);
-              }}
-              className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
-            >
-              恶意快捷方式 (.lnk)
-            </button>
-            <button
-              onClick={() => {
-                const s = createDemoWindowsPE();
-                pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), false);
-              }}
-              className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
-            >
-              Windows PE64
-            </button>
-            <button
-              onClick={() => {
-                const s = createDemoSignedPE();
-                pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), false);
-              }}
-              className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
-            >
-              已签名 PE (验签)
-            </button>
-            <button
-              onClick={() => {
-                const s = createDemoMacOSMachO();
-                pushAndInspect(analyzeBinaryOrFile(s.name, s.bytes, 'file'), false);
-              }}
-              className="apple-btn-secondary px-2.5 py-1 text-[11.5px]"
-            >
-              macOS Mach-O (验签)
-            </button>
-          </div>
-        </div>
-
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            handleFilesUpload(e.dataTransfer.files);
-          }}
-          onClick={() => fileInputRef.current?.click()}
-          className="rounded-xl px-6 py-5 text-center cursor-pointer transition"
-          style={{
-            border: `1.5px dashed ${dragging ? 'var(--accent)' : 'var(--border-strong)'}`,
-            backgroundColor: dragging ? 'var(--accent-soft)' : 'var(--bg-surface-alt)',
-          }}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              handleFilesUpload(e.target.files);
-              e.target.value = '';
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
             }}
-          />
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              handleFilesUpload(e.dataTransfer.files);
+            }}
+            onClick={() => fileInputRef.current?.click()}
+            className="rounded-2xl px-8 py-14 text-center cursor-pointer transition space-y-3"
+            style={{
+              border: `2px dashed ${dragging ? 'var(--accent)' : 'var(--border-strong)'}`,
+              backgroundColor: dragging ? 'var(--accent-soft)' : 'var(--bg-surface-alt)',
+            }}
+          >
             <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+              className="w-14 h-14 mx-auto rounded-2xl flex items-center justify-center"
               style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
             >
-              <FileUp className="w-5 h-5" />
+              <FileUp className="w-7 h-7" />
             </div>
-            <div className="text-center sm:text-left">
-              <div className="text-[13.5px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                拖入任意待分析文件，或点击从本地选取（支持批量多选）
-              </div>
-              <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                覆盖：邮件 (.eml / .msg) · Office (.docx/.docm/.xlsx/.xlsm/.pptx/.doc/.xls/.ppt/.rtf) · PDF · Windows .lnk · PE / ELF / Mach-O 二进制与签名 · ZIP / JAR / APK · PNG/JPEG 图种 · X.509 证书（单文件安全上限 80 MB）
-              </div>
+            <div className="text-[16px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+              拖入任意待分析文件，或点击从本地选取（支持批量多选）
             </div>
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 max-w-xl mx-auto">
+              {[
+                '邮件 (.eml/.msg)',
+                'Office 宏 (.docx/.docm/.xlsx/.pptx/.doc/.rtf)',
+                'PDF 脚本/对象',
+                'Windows .lnk',
+                'PE / ELF / Mach-O + 验签',
+                'ZIP / JAR / APK',
+                'PNG/JPEG 图种',
+                'X.509 证书',
+              ].map((tag) => (
+                <span
+                  key={tag}
+                  className="px-2.5 py-0.5 rounded-full text-[11px] font-medium"
+                  style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+            <div className="text-[11.5px] pt-1" style={{ color: 'var(--text-tertiary)' }}>
+              单文件安全上限 80 MB · 支持邮件/压缩包/Office 内嵌附件一键递归解剖
+            </div>
+          </div>
+
+          {uploadAlert && (
+            <div
+              className="rounded-xl px-4 py-3 text-[12.5px] flex items-start justify-between gap-3"
+              style={{
+                backgroundColor: 'var(--red-soft)',
+                color: 'var(--red)',
+                border: '1px solid var(--red-border)',
+              }}
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{uploadAlert}</span>
+              </div>
+              <button
+                onClick={() => setUploadAlert(null)}
+                className="text-[11.5px] font-semibold underline shrink-0 cursor-pointer"
+              >
+                关闭
+              </button>
+            </div>
+          )}
+
+          <div className="pt-2" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+            {demoButtons}
           </div>
         </div>
 
+        <LoadingProgressOverlay
+          visible={Boolean(progress)}
+          title="正在本地静态深度解析文件"
+          fileName={progress?.fileName}
+          fileSize={progress?.fileSize}
+          stage={progress?.stage || '解析中...'}
+          percent={progress?.percent}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      {hiddenFileInput}
+
+      {/* Sticky Compact Top File Bar (always accessible at any scroll depth!) */}
+      <div className="sticky top-0 z-20 apple-glass-bar px-6 py-2.5 flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
+          {artifacts.map((art) => {
+            const isSel = active.id === art.id;
+            const vs = verdictStyle(art.verdict);
+            return (
+              <div
+                key={art.id}
+                onClick={() => {
+                  onSelectArtifact(art.id);
+                  setHexPage(0);
+                  setXorResults(null);
+                }}
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[12px] cursor-pointer transition"
+                style={
+                  isSel
+                    ? {
+                        backgroundColor: 'var(--bg-surface)',
+                        border: '1.5px solid var(--accent)',
+                        boxShadow: 'var(--shadow-pill)',
+                        color: 'var(--text-primary)',
+                      }
+                    : {
+                        backgroundColor: 'var(--bg-subtle)',
+                        border: '1px solid transparent',
+                        color: 'var(--text-secondary)',
+                      }
+                }
+              >
+                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: vs.ring }} />
+                <span
+                  className="font-mono text-[10.5px] font-semibold px-1.5 rounded"
+                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  {art.format}
+                </span>
+                <span className="font-medium max-w-[160px] truncate">{art.fileName}</span>
+                <span className="font-mono text-[11px] font-bold" style={{ color: vs.fg }}>
+                  {art.riskScore}
+                </span>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemoveArtifact(art.id);
+                  }}
+                  className="p-0.5 rounded hover:bg-[var(--red-soft)] cursor-pointer"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <button
+          onClick={() => fileInputRef.current?.click()}
+          className="apple-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] shrink-0"
+          title="或直接将文件拖入屏幕任意位置 / ⌘+V 粘贴"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          继续上传文件
+        </button>
+      </div>
+
+      <div className="p-6 lg:p-7 max-w-[1440px] w-full mx-auto space-y-5">
         {uploadAlert && (
           <div
             className="rounded-xl px-4 py-3 text-[12.5px] flex items-start justify-between gap-3"
@@ -352,69 +496,13 @@ export function FileAnalyzerView({
           </div>
         )}
 
-        {/* Analyzed Files History Strip */}
-        {artifacts.length > 0 && (
-          <div
-            className="flex flex-wrap items-center gap-2 pt-3"
-            style={{ borderTop: '1px solid var(--border-subtle)' }}
-          >
-            <span className="text-[11.5px] font-medium" style={{ color: 'var(--text-tertiary)' }}>
-              已分析文件 ({artifacts.length})：
-            </span>
-            {artifacts.map((art) => {
-              const isSel = active?.id === art.id;
-              const vs = verdictStyle(art.verdict);
-              return (
-                <div
-                  key={art.id}
-                  onClick={() => {
-                    onSelectArtifact(art.id);
-                    setHexPage(0);
-                    setXorResults(null);
-                  }}
-                  className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[12px] cursor-pointer transition"
-                  style={
-                    isSel
-                      ? {
-                          backgroundColor: 'var(--bg-surface)',
-                          border: '1.5px solid var(--accent)',
-                          boxShadow: 'var(--shadow-pill)',
-                          color: 'var(--text-primary)',
-                        }
-                      : {
-                          backgroundColor: 'var(--bg-subtle)',
-                          border: '1px solid transparent',
-                          color: 'var(--text-secondary)',
-                        }
-                  }
-                >
-                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: vs.ring }} />
-                  <span
-                    className="font-mono text-[10.5px] font-semibold px-1.5 rounded"
-                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                  >
-                    {art.format}
-                  </span>
-                  <span className="font-medium max-w-[180px] truncate">{art.fileName}</span>
-                  <span className="font-mono text-[11px] font-bold" style={{ color: vs.fg }}>
-                    {art.riskScore}
-                  </span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRemoveArtifact(art.id);
-                    }}
-                    className="p-0.5 rounded hover:bg-[var(--red-soft)] cursor-pointer"
-                    style={{ color: 'var(--text-tertiary)' }}
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+        {/* Quick Demo Samples Switcher (compact, never blocks content) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+          <span style={{ color: 'var(--text-tertiary)' }}>
+            提示：随时将新文件拖到屏幕任意位置，或按 ⌘/Ctrl + V 直接粘贴分析
+          </span>
+          {demoButtons}
+        </div>
 
       {active && (
         <>
@@ -1560,6 +1648,7 @@ export function FileAnalyzerView({
           )}
         </>
       )}
+      </div>
       <LoadingProgressOverlay
         visible={Boolean(progress)}
         title="正在本地深度分析文件"
