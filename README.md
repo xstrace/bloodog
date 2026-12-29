@@ -9,13 +9,26 @@ BloodDog 是一款**无后端、零数据库、严格只读**的轻量级 Active
 
 ## 一、快速启动浏览器分析端
 
+### 方式 A：单文件 HTML 双击直接打开（零服务、适合离线/内网）
+
+构建后会生成一个完全独立的单文件 `web/dist/index.html`（已内联全部 JS/CSS，无外部依赖），可直接拷贝到任意电脑，**双击用 Chrome / Edge / Firefox 直接打开（`file://` 协议）**，无需启动 Node 或 HTTP 服务器：
+
+```bash
+cd web
+npm install
+npm run build
+# 生成的单文件位于 web/dist/index.html，直接双击即可打开使用
+```
+
+### 方式 B：开发调试模式
+
 ```bash
 cd web
 npm install
 npm run dev
 ```
 
-打开浏览器访问 `http://localhost:5173`：
+打开页面后：
 - 可直接拖入采集器导出的 `.json.gz` / `.json` 文件；
 - 也可点击页面右上角 **「立即体验模拟企业域快照」** 直接体验完整仪表盘、风险审计、交互式关系图谱与路径追踪功能。
 

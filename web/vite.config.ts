@@ -1,21 +1,17 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { viteSingleFile } from 'vite-plugin-singlefile';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  base: './',
+  plugins: [react(), tailwindcss(), viteSingleFile()],
   server: {
     port: 5173,
     host: '0.0.0.0',
   },
   build: {
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          graph: ['cytoscape', 'cytoscape-dagre', 'dagre', 'graphology'],
-          vendor: ['react', 'react-dom', 'lucide-react'],
-        },
-      },
-    },
+    assetsInlineLimit: 100_000_000,
+    cssCodeSplit: false,
   },
 });
