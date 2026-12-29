@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --bg-canvas: #090d16;
+    --bg-surface: #0f1626;
+    --bg-elevated: #151f33;
+    --border-subtle: rgba(148, 163, 184, 0.14);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.4) transparent;
+  }
+
+  body {
+    font-family: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-canvas);
+    color: #e2e8f0;
+    overflow-x: hidden;
+  }
+
+  code, pre, .font-mono {
+    font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+}
+
+/* Subtle tactical grid pattern for graph canvas & hero cards */
+.bg-tactical-grid {
+  background-color: #080c14;
+  background-image:
+    radial-gradient(rgba(56, 189, 248, 0.08) 1px, transparent 1px),
+    linear-gradient(to right, rgba(148, 163, 184, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.03) 1px, transparent 1px);
+  background-size: 28px 28px, 112px 112px, 112px 112px;
+}
+
+.panel-card {
+  background: linear-gradient(180deg, rgba(19, 28, 46, 0.92) 0%, rgba(13, 20, 35, 0.96) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  box-shadow: 0 8px 28px -12px rgba(2, 6, 23, 0.75);
+}
+
+.glass-toolbar {
+  background: rgba(12, 18, 32, 0.86);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

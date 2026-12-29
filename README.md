@@ -1,0 +1,71 @@
+# BloodDog — 轻量级 AD 域身份资产可视化安全分析工具
+
+BloodDog 是一款**无后端、零数据库、严格只读**的轻量级 Active Directory 身份资产梳理与安全风险分析工具：
+
+1. **跨平台 Python 只读采集器 (`collector/`)**：输入普通域账号密码，以只读分页方式通过 LDAPS/LDAP 从域控拉取目录资产与权限配置，导出压缩快照 `.json.gz`。
+2. **纯浏览器可视化分析平台 (`web/`)**：上传本地快照文件，全量解析、图谱路径追踪、18 项安全风险检测和 HTML 报告导出均在浏览器内存中完成，无需部署 Neo4j。
+
+---
+
+## 一、快速启动浏览器分析端
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+打开浏览器访问 `http://localhost:5173`：
+- 可直接拖入采集器导出的 `.json.gz` / `.json` 文件；
+- 也可点击页面右上角 **「立即体验模拟企业域快照」** 直接体验完整仪表盘、风险审计、交互式关系图谱与路径追踪功能。
+
+---
+
+## 二、使用 Python 采集器抓取真实 AD 快照
+
+### 1. 安装依赖（跨平台 Linux / macOS / Windows）
+
+```bash
+pip install -r collector/requirements.txt
+```
+
+### 2. 采集命令示例
+
+```bash
+# 推荐：使用 LDAPS (636)，省略 -p 改为交互式隐藏输入密码
+python3 collector/bloodog_collect.py \
+  -d corp.local \
+  --dc 10.0.0.10 \
+  -u audit_user \
+  -o corp_snapshot.json.gz
+
+# 若测试域仅开放明文 LDAP (389)
+python3 collector/bloodog_collect.py \
+  -d corp.local \
+  --dc 10.0.0.10 \
+  -u "CORP\audit_user" \
+  --plaintext \
+  -o corp_snapshot.json.gz
+
+# 离线生成逼真的模拟企业域快照（不连域控，适合测试与演示）
+python3 collector/bloodog_collect.py --mock -o demo_snapshot.json.gz
+```
+
+### 3. 域控安全与稳定性保障（为什么不会把 AD 搞坏）
+
+- **代码级强制只读**：`ldap3.Connection(..., read_only=True)`，库底层直接拒绝任何写入、修改或删除请求。
+- **不扫描内网终端**：仅连接指定的单台域控（LDAP/LDAPS），不向任何办公机/服务器发起 SMB/RPC 探测。
+- **低负载分页与限流**：默认每页仅拉取 `500` 条（`--page-size` 可调），页间默认间隔 `50ms`（`--delay` 可调），带严格超时与对象数量上限（`--max-objects`）。
+- **普通只读域账号即可**：自动附带 `LDAP_SERVER_SD_FLAGS_OID (0x07)` 仅请求 Owner/Group/DACL，无需 Domain Admin 权限；自动处理超 1500 成员大群组的 Range Retrieval 分片读取。
+
+---
+
+## 三、核心分析功能
+
+- **态势总览 (Dashboard)**：域安全评分与评级、资产全景统计、风险维度分布、Tier-0 暴露面雷达与最短提权链路速览。
+- **关系图谱分析 (Graph Explorer)**：
+  - 五大预设安全视角（Tier-0 提权路径 / 高危 ACL 拓扑 / Kerberos 委派 / GPO 与 OU 链 / 核心资产与信任）；
+  - **A → B 最短路径追踪**、按需展开入向/出向控制关系、按边类型动态过滤、四种布局切换（Dagre / COSE / 同心圆 / 广度树）及高清 PNG 导出；
+  - 右侧深度检查器（节点完整属性、UAC 标志、SPN、有效嵌套安全组、入/出向控制列表、单条边技术说明与加固建议）。
+- **安全风险审计 (Risks)**：内置 18 项 AD 安全规则（提权链路、DCSync、Tier-0 GPO 越权、无约束/约束/RBCD 委派、Kerberoasting、AS-REP、KRBTGT 超龄、LAPS 过度授权、信任缺少 SID Filtering、EOL 系统、僵尸账号等），一键联动图谱定位。
+- **身份资产明细 (Assets)**：多维度筛选、标签快查、排序与 CSV 导出，以及一键生成离线 **HTML 安全评估报告**。

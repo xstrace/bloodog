@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Collected AD snapshots (sensitive!)
+*.json.gz
+*_snapshot.json
+
+# OS / Editor
+.DS_Store
+.env
+.env.local
+.vscode/
+.idea/
