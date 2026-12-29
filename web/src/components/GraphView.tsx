@@ -916,7 +916,7 @@ export function GraphView({
   const renderedEdgeCount = cyElements.filter((e) => e.group === 'edges').length;
 
   return (
-    <div className="h-[calc(100vh-100px)] flex flex-col overflow-hidden">
+    <div className="h-[calc(100vh-52px)] flex flex-col overflow-hidden">
       {/* Top Query & Preset Ribbon */}
       <div
         className="px-4 py-2.5 flex flex-wrap items-center gap-2.5 z-20"

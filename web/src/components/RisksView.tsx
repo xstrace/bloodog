@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Network,
-  Pin,
   Search,
   ShieldAlert,
   Wrench,
@@ -29,7 +28,6 @@ interface RisksViewProps {
   initialSeverity: RiskSeverity | 'all';
   onFocusGraph: (req: GraphFocusRequest) => void;
   onInspectNode: (nodeId: string) => void;
-  onPinFinding?: (finding: RiskFinding) => void;
 }
 
 export function RisksView({
@@ -39,7 +37,6 @@ export function RisksView({
   initialSeverity,
   onFocusGraph,
   onInspectNode,
-  onPinFinding,
 }: RisksViewProps) {
   const [severityFilter, setSeverityFilter] = useState<RiskSeverity | 'all'>(initialSeverity);
   const [categoryFilter, setCategoryFilter] = useState<RiskCategory | 'all'>('all');
@@ -190,15 +187,6 @@ export function RisksView({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {onPinFinding && (
-                      <button
-                        onClick={() => onPinFinding(activeFinding)}
-                        className="apple-btn-secondary px-3 py-2 text-xs inline-flex items-center gap-1.5"
-                      >
-                        <Pin className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        钉到案情线
-                      </button>
-                    )}
                     <button
                       onClick={() =>
                         onFocusGraph({

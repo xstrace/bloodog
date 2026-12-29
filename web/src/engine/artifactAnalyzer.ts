@@ -16,9 +16,35 @@
  *   (PowerShell backtick/concat/-f/[char]/-enc/Gzip/Deflate, Bash $'\x..'/base64/IFS,
  *   Python base64/zlib/chr, JS/VBS/PHP fromCharCode/atob/hex/URL) + single-byte XOR bruteforce
  */
-import { gunzipSync, inflateSync, unzipSync, unzlibSync } from 'fflate';
+import { gunzipSync, inflateSync, unzipSync, unzlibSync, zipSync } from 'fflate';
 import { extractIOCs, type ExtractedIOCs } from './irUtils';
+import {
+  createDemoMaliciousDocm,
+  createDemoMaliciousLnk,
+  createDemoPhishingEml,
+  detectImagePolyglot,
+  parseEmlDeep,
+  parseLegacyOle2Office,
+  parseOle2Cfbf,
+  parseOoxmlOffice,
+  parseOutlookMsg,
+  parsePdfDeep,
+  parseRtfDeep,
+  parseWindowsLnk,
+  type CertAnalysis,
+  type EmailAnalysis,
+  type EmbeddedChildArtifact,
+  type ImagePolyglotInfo,
+  type LnkAnalysis,
+  type OfficeAnalysis,
+  type PdfAnalysis,
+} from './deepFileParsers';
 import type { HostSeverity } from '../types/triage';
+
+export { createDemoMaliciousLnk, createDemoPhishingEml };
+export function createDemoOfficeDocm() {
+  return createDemoMaliciousDocm(zipSync);
+}
 
 /* ============================================================================
    1. Pure-JS Cryptographic Hashers (works on file:// where crypto.subtle may not exist)
@@ -274,14 +300,31 @@ export function computeSHA256(data: Uint8Array): string {
    2. Types & Interfaces
    ============================================================================ */
 
+export const MAX_BROWSER_FILE_BYTES = 80 * 1024 * 1024; // 80 MB hard browser-safe cap
+export const LARGE_FILE_FAST_BYTES = 12 * 1024 * 1024; // 12 MB fast-sampling mode threshold
+export const MAX_ZIP_INFLATE_BYTES = 35 * 1024 * 1024; // 35 MB ZIP inflation cap to avoid browser OOM
+
+export interface AnalysisProgress {
+  fileName: string;
+  fileSize: number;
+  stage: string;
+  percent: number;
+}
+
 export type ArtifactFormat =
   | 'PE'
   | 'ELF'
   | 'Mach-O'
+  | 'EML'
+  | 'MSG'
+  | 'Office'
+  | 'RTF'
   | 'ZIP'
   | 'PDF'
   | 'OLE2'
   | 'LNK'
+  | 'Image'
+  | 'Cert'
   | 'Script'
   | 'Text'
   | 'Binary';
@@ -403,7 +446,14 @@ export interface ArtifactAnalysisResult {
   verdictLabel: string;
   findings: ArtifactFinding[];
   binary?: BinaryInfo;
+  email?: EmailAnalysis;
+  office?: OfficeAnalysis;
+  pdf?: PdfAnalysis;
+  lnk?: LnkAnalysis;
+  imagePolyglot?: ImagePolyglotInfo;
+  certificate?: CertAnalysis;
   archiveEntries?: ArchiveEntry[];
+  archiveChildren?: EmbeddedChildArtifact[];
   pdfIndicators?: string[];
   deobfuscation: {
     layers: DeobfuscationLayer[];
@@ -438,11 +488,12 @@ function calcEntropyProfile(data: Uint8Array, maxBins = 64): Array<{ offset: num
   if (data.length === 0) return [];
   const bins = Math.min(maxBins, Math.max(1, Math.ceil(data.length / 64)));
   const chunkSize = Math.max(1, Math.floor(data.length / bins));
+  const sampleCap = 32768; // Sample up to 32 KB per bin so 80 MB files compute in < 5ms
   const profile: Array<{ offset: number; entropy: number }> = [];
   for (let i = 0; i < bins; i++) {
     const off = i * chunkSize;
-    const len = i === bins - 1 ? data.length - off : chunkSize;
-    profile.push({ offset: off, entropy: calcEntropy(data, off, len) });
+    const rawLen = i === bins - 1 ? data.length - off : chunkSize;
+    profile.push({ offset: off, entropy: calcEntropy(data, off, Math.min(rawLen, sampleCap)) });
   }
   return profile;
 }
@@ -1675,7 +1726,7 @@ function extractAllStrings(bytes: Uint8Array): ExtractedStringsBucket {
   const registry = new Set<string>();
   const commands = new Set<string>();
 
-  const maxScan = Math.min(bytes.length, 4 * 1024 * 1024); // Fast cap at 4MB for UI responsiveness
+  const maxScan = Math.min(bytes.length, 2 * 1024 * 1024); // Cap head scan at 2MB for smooth browser responsiveness
   let totalExtracted = 0;
 
   const classify = (s: string, offset: number, encoding: 'ASCII' | 'UTF-16LE') => {
@@ -2105,7 +2156,7 @@ export function runDeobfuscationPipeline(rawInput: string): {
     }
 
     // 11. Pure Hex stream (xxd / hex shellcode / hex string)
-    const hexOnly = current.replace(/[\s0x\\x,:;-]+/g, '');
+    const hexOnly = current.replace(/(?:0x|\\x|[\s,:;-])+/gi, '');
     if (
       hexOnly.length >= 24 &&
       hexOnly.length % 2 === 0 &&
@@ -2351,10 +2402,24 @@ function detectMagic(bytes: Uint8Array, fileName: string): {
 
   // Windows LNK
   if (b0 === 0x4c && b1 === 0x00 && b2 === 0x00 && b3 === 0x00 && bytes[4] === 0x01 && bytes[5] === 0x14) {
-    return { format: 'LNK', description: 'Windows 快捷方式 (.lnk)' };
+    return { format: 'LNK', description: 'Windows 快捷方式 (.lnk / MS-SHLLINK)' };
   }
 
-  // Check if mostly text/script
+  // RTF Document ({\rtf)
+  if (b0 === 0x7b && b1 === 0x5c && b2 === 0x72 && b3 === 0x74 && bytes[4] === 0x66) {
+    return { format: 'RTF', description: 'RTF 富文本文档 (.rtf)' };
+  }
+
+  // Images (PNG / JPEG / GIF)
+  if (
+    (b0 === 0x89 && b1 === 0x50 && b2 === 0x4e && b3 === 0x47) ||
+    (b0 === 0xff && b1 === 0xd8 && b2 === 0xff) ||
+    (b0 === 0x47 && b1 === 0x49 && b2 === 0x46 && b3 === 0x38)
+  ) {
+    return { format: 'Image', description: '图片文件 (PNG / JPEG / GIF · 含图种与尾部载荷检测)' };
+  }
+
+  // Check if mostly text/script/EML/PEM
   const probeLen = Math.min(bytes.length, 4096);
   let printable = 0;
   for (let i = 0; i < probeLen; i++) {
@@ -2362,11 +2427,26 @@ function detectMagic(bytes: Uint8Array, fileName: string): {
     if ((c >= 32 && c <= 126) || c === 9 || c === 10 || c === 13 || c >= 128) printable++;
   }
   if (probeLen === 0 || printable / probeLen >= 0.85) {
+    const headStr = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, Math.min(bytes.length, 2048)));
+    if (/-----BEGIN CERTIFICATE-----/.test(headStr)) {
+      return { format: 'Cert', description: 'X.509 PEM 数字证书文件' };
+    }
+    const emailHdrCount = (
+      headStr.match(/^(?:From|To|Subject|Received|Return-Path|MIME-Version|Content-Type|Date):/gim) || []
+    ).length;
+    if (ext === '.eml' || emailHdrCount >= 3) {
+      return { format: 'EML', description: '电子邮件原始文件 (.eml / RFC 5322 MIME)' };
+    }
     const scriptExts = ['.ps1', '.sh', '.bash', '.py', '.js', '.vbs', '.bat', '.cmd', '.hta', '.php', '.jsp', '.aspx'];
     return {
       format: scriptExts.includes(ext) ? 'Script' : 'Text',
       description: scriptExts.includes(ext) ? '脚本源代码文件' : '纯文本 / 命令 / 日志内容',
     };
+  }
+
+  // DER X.509 Cert (.cer/.crt/.der starting with ASN.1 SEQUENCE 0x30 0x82)
+  if ((ext === '.cer' || ext === '.crt' || ext === '.der') && b0 === 0x30 && (b1 === 0x82 || b1 === 0x81)) {
+    return { format: 'Cert', description: 'X.509 DER 二进制数字证书' };
   }
 
   return { format: 'Binary', description: '通用二进制文件 / 原始载荷' };
@@ -2376,14 +2456,18 @@ export function analyzeBinaryOrFile(
   fileName: string,
   bytes: Uint8Array,
   sourceKind: 'file' | 'text' = 'file',
+  precomputedHashes?: { md5: string; sha1: string; sha256: string },
 ): ArtifactAnalysisResult {
   const findings: ArtifactFinding[] = [];
-  const hashes = {
+  const hashes = precomputedHashes || {
     md5: computeMD5(bytes),
     sha1: computeSHA1(bytes),
     sha256: computeSHA256(bytes),
   };
-  const entropy = calcEntropy(bytes);
+  const isLargeFast = bytes.length > LARGE_FILE_FAST_BYTES;
+  const entropy = isLargeFast
+    ? calcEntropy(bytes, 0, Math.min(bytes.length, 4 * 1024 * 1024))
+    : calcEntropy(bytes);
   const entropyProfile = calcEntropyProfile(bytes, 64);
   const magicHex = toHexBytes(bytes.subarray(0, Math.min(16, bytes.length)))
     .match(/.{1,2}/g)
@@ -2391,6 +2475,9 @@ export function analyzeBinaryOrFile(
     .toUpperCase() || '';
 
   const magicInfo = detectMagic(bytes, fileName);
+  let resolvedFormat: ArtifactFormat = magicInfo.format;
+  let resolvedDesc = magicInfo.description;
+
   if (magicInfo.extensionMismatch) {
     findings.push({
       id: 'ext_mismatch',
@@ -2402,33 +2489,71 @@ export function analyzeBinaryOrFile(
     });
   }
 
-  // Binary parsing
+  // 1. Binary Executables (PE / ELF / Mach-O)
   let binary: BinaryInfo | undefined;
-  if (magicInfo.format === 'PE') binary = parsePE(bytes, findings);
-  else if (magicInfo.format === 'ELF') binary = parseELF(bytes, findings);
-  else if (magicInfo.format === 'Mach-O') binary = parseMachO(bytes, findings);
+  if (resolvedFormat === 'PE') binary = parsePE(bytes, findings);
+  else if (resolvedFormat === 'ELF') binary = parseELF(bytes, findings);
+  else if (resolvedFormat === 'Mach-O') binary = parseMachO(bytes, findings);
 
-  // Archive inspection (ZIP / Office / JAR)
+  // 2. Email (.eml)
+  let email: EmailAnalysis | undefined;
+  if (resolvedFormat === 'EML') {
+    email = parseEmlDeep(bytes, computeSHA256, findings);
+  }
+
+  // 3. ZIP & Office OpenXML (.docx/.docm/.xlsx/.xlsm/.pptx/.pptm / .jar / .apk / .zip)
   let archiveEntries: ArchiveEntry[] | undefined;
-  if (magicInfo.format === 'ZIP') {
-    try {
+  let archiveChildren: EmbeddedChildArtifact[] | undefined;
+  let office: OfficeAnalysis | undefined;
+  if (resolvedFormat === 'ZIP') {
+    if (bytes.length > MAX_ZIP_INFLATE_BYTES) {
+      findings.push({
+        id: 'zip_too_large',
+        severity: 'low',
+        category: '大文件保护模式',
+        title: `ZIP 归档体积较大 (${(bytes.length / 1024 / 1024).toFixed(1)} MB)，已跳过全量内存解压`,
+        detail: `为防止浏览器内存溢出，仅对 <= ${Math.round(MAX_ZIP_INFLATE_BYTES / 1024 / 1024)} MB 的压缩包自动展开子文件；当前仍已完成哈希与头部静态指纹分析。`,
+      });
+    } else try {
       const files = unzipSync(bytes);
+      const parsedOffice = parseOoxmlOffice(files, computeSHA256, findings);
+      if (parsedOffice) {
+        office = parsedOffice;
+        resolvedFormat = 'Office';
+        resolvedDesc = `Microsoft Office ${parsedOffice.suite} OpenXML 文档${parsedOffice.hasMacros ? '（含宏）' : ''}`;
+      }
+
       archiveEntries = Object.entries(files)
         .slice(0, 200)
         .map(([name, data]) => {
           let suspicious: string | undefined;
           if (name.includes('../') || name.startsWith('/')) suspicious = '路径穿越风险 (Zip Slip)';
           else if (/vbaProject\.bin$/i.test(name)) suspicious = '包含 Office VBA 宏代码！';
-          else if (/\.(exe|dll|scr|bat|cmd|ps1|vbs|hta|js|dylib|sh)$/i.test(name)) {
+          else if (/\.(exe|dll|scr|bat|cmd|ps1|vbs|hta|js|dylib|sh|lnk)$/i.test(name)) {
             suspicious = '内嵌可执行程序或脚本';
-          } else if (/\.(pdf|docx?|xlsx?|jpg|png)\.(exe|scr|bat|vbs|ps1)$/i.test(name)) {
+          } else if (/\.(pdf|docx?|xlsx?|jpg|png)\.(exe|scr|bat|vbs|ps1|lnk)$/i.test(name)) {
             suspicious = '双重扩展名钓鱼伪装！';
           }
           return { name, size: data.length, suspicious };
         });
 
+      archiveChildren = Object.entries(files)
+        .filter(([name, data]) => !name.endsWith('/') && data.length > 0 && data.length <= 10 * 1024 * 1024)
+        .slice(0, 40)
+        .map(([name, data], idx) => {
+          const entry = archiveEntries?.find((e) => e.name === name);
+          return {
+            id: `zip_child_${idx}_${name}`,
+            name: name.split('/').pop() || name,
+            size: data.length,
+            sha256: computeSHA256(data),
+            suspicious: entry?.suspicious,
+            bytes: data,
+          };
+        });
+
       const suspItems = archiveEntries.filter((e) => e.suspicious);
-      if (suspItems.length > 0) {
+      if (suspItems.length > 0 && !parsedOffice) {
         findings.push({
           id: 'zip_susp',
           severity: suspItems.some((s) => s.suspicious?.includes('宏') || s.suspicious?.includes('双重'))
@@ -2436,7 +2561,7 @@ export function analyzeBinaryOrFile(
             : 'high',
           category: '归档/文档风险',
           mitre: 'T1566.001',
-          title: `压缩包/文档内部发现 ${suspItems.length} 个高危内嵌项`,
+          title: `压缩包内部发现 ${suspItems.length} 个高危内嵌项`,
           detail: suspItems.map((s) => `${s.name} (${s.suspicious})`).join('；'),
         });
       }
@@ -2451,33 +2576,75 @@ export function analyzeBinaryOrFile(
     }
   }
 
-  // PDF inspection
-  let pdfIndicators: string[] | undefined;
-  if (magicInfo.format === 'PDF') {
-    const rawStr = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 2 * 1024 * 1024)));
-    const tags = ['/JavaScript', '/JS', '/OpenAction', '/AA', '/Launch', '/EmbeddedFile', '/RichMedia', '/URI'];
-    pdfIndicators = tags.filter((t) => rawStr.includes(t));
-    if (pdfIndicators.some((t) => ['/JavaScript', '/JS', '/Launch', '/OpenAction'].includes(t))) {
-      findings.push({
-        id: 'pdf_active',
-        severity: 'high',
-        category: 'PDF 主动内容',
-        mitre: 'T1204.002',
-        title: `PDF 文档包含高危自动执行 / 脚本标签 (${pdfIndicators.join(', ')})`,
-        detail: '恶意 PDF 常通过 /OpenAction + /JavaScript 或 /Launch 触发载荷执行或钓鱼跳转。',
-      });
+  // 4. OLE2 Compound Documents (Legacy .doc / .xls / .ppt / Outlook .msg / .msi)
+  if (resolvedFormat === 'OLE2') {
+    const oleEntries = parseOle2Cfbf(bytes);
+    const parsedMsg = parseOutlookMsg(oleEntries, computeSHA256, findings);
+    if (parsedMsg) {
+      email = parsedMsg;
+      resolvedFormat = 'MSG';
+      resolvedDesc = 'Microsoft Outlook 邮件文件 (.msg / OLE2)';
+    } else {
+      office = parseLegacyOle2Office(oleEntries, bytes, findings);
+      resolvedFormat = 'Office';
+      resolvedDesc = `传统 OLE2 ${office.suite} 文档 (.doc/.xls/.ppt)`;
     }
+  }
+
+  // 5. RTF Document
+  if (resolvedFormat === 'RTF') {
+    office = parseRtfDeep(bytes, findings);
+  }
+
+  // 6. Deep PDF Forensic Analysis
+  let pdf: PdfAnalysis | undefined;
+  let pdfIndicators: string[] | undefined;
+  if (resolvedFormat === 'PDF') {
+    pdf = parsePdfDeep(bytes, findings);
+    pdfIndicators = Object.keys(pdf.tagCounts);
+  }
+
+  // 7. Windows Shortcut (.lnk) Forensic Analysis
+  let lnk: LnkAnalysis | undefined;
+  if (resolvedFormat === 'LNK') {
+    lnk = parseWindowsLnk(bytes, findings);
+  }
+
+  // 8. Image Polyglot / Stego Trailing Payload Detection
+  let imagePolyglot: ImagePolyglotInfo | undefined;
+  if (resolvedFormat === 'Image') {
+    imagePolyglot = detectImagePolyglot(bytes, findings);
+  }
+
+  // 9. X.509 Certificate (.pem / .crt / .cer / .der)
+  let certificate: CertAnalysis | undefined;
+  if (resolvedFormat === 'Cert') {
+    const rawStr = new TextDecoder('latin1').decode(bytes);
+    const pemMatch = rawStr.match(/-----BEGIN CERTIFICATE-----([\s\S]+?)-----END CERTIFICATE-----/);
+    let derBytes = bytes;
+    let fmt: 'PEM' | 'DER' = 'DER';
+    if (pemMatch) {
+      fmt = 'PEM';
+      const clean = pemMatch[1].replace(/\s+/g, '');
+      try {
+        derBytes = Uint8Array.from(atob(clean), (c) => c.charCodeAt(0));
+      } catch {
+        derBytes = bytes;
+      }
+    }
+    const certMeta = parseDerCertMetadata(derBytes);
+    certificate = { format: fmt, ...certMeta };
   }
 
   // Strings Extraction
   const strings = extractAllStrings(bytes);
 
-  // Script / Text De-obfuscation
+  // Script / Text / LNK-args De-obfuscation
   let originalText: string | undefined;
   let scriptLanguage: string | undefined;
   let deobf = { layers: [] as DeobfuscationLayer[], finalText: '' };
 
-  if (magicInfo.format === 'Script' || magicInfo.format === 'Text' || sourceKind === 'text') {
+  if (resolvedFormat === 'Script' || resolvedFormat === 'Text' || sourceKind === 'text') {
     originalText = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
     scriptLanguage = detectScriptLanguage(originalText, fileName);
     deobf = runDeobfuscationPipeline(originalText);
@@ -2491,8 +2658,21 @@ export function analyzeBinaryOrFile(
         detail: deobf.layers.map((l) => `${l.step}. ${l.technique}`).join(' → '),
       });
     }
+  } else if (lnk && lnk.arguments) {
+    originalText = lnk.arguments;
+    scriptLanguage = detectScriptLanguage(lnk.arguments);
+    deobf = runDeobfuscationPipeline(lnk.arguments);
+    if (deobf.layers.length > 0) {
+      findings.push({
+        id: 'lnk_deobf',
+        severity: 'high',
+        category: 'LNK 参数解混淆',
+        mitre: 'T1027',
+        title: `LNK 命令行参数包含 ${deobf.layers.length} 层编码混淆并已自动还原`,
+        detail: deobf.finalText.slice(0, 220),
+      });
+    }
   } else if (strings.commands.length > 0) {
-    // Also check if any extracted command string inside a binary is obfuscated!
     const longestCmd = [...strings.commands].sort((a, b) => b.length - a.length)[0];
     if (longestCmd) {
       const binDeobf = runDeobfuscationPipeline(longestCmd);
@@ -2503,20 +2683,25 @@ export function analyzeBinaryOrFile(
     }
   }
 
-  // Run Threat Rules across raw text + final deobfuscated text + binary extracted strings
+  // Run Threat Rules across bounded corpus (<= 512 KB) to prevent main-thread regex backtracking freezes
   const combinedCorpus = [
     originalText || '',
     deobf.finalText || '',
+    email ? `${email.textBody}\n${email.htmlBody}\n${email.links.map((l) => l.href).join('\n')}` : '',
+    office ? `${office.textPreview}\n${office.macroCodeSnippets.join('\n')}\n${office.externalRelations.map((r) => r.target).join('\n')}` : '',
+    pdf ? `${pdf.uris.join('\n')}\n${pdf.jsSnippets.join('\n')}\n${pdf.decompressedStreamHits.join('\n')}` : '',
+    lnk ? `${lnk.targetPath} ${lnk.arguments}` : '',
     strings.urls.join('\n'),
     strings.commands.join('\n'),
     strings.registry.join('\n'),
     strings.paths.join('\n'),
-  ].join('\n');
+  ]
+    .join('\n')
+    .slice(0, 512 * 1024);
 
   for (const rule of TEXT_THREAT_RULES) {
     const m = combinedCorpus.match(rule.re);
     if (m) {
-      // Grab a short contextual snippet around the match
       const idx = m.index ?? 0;
       const snippet = combinedCorpus
         .slice(Math.max(0, idx - 35), Math.min(combinedCorpus.length, idx + 140))
@@ -2534,7 +2719,7 @@ export function analyzeBinaryOrFile(
   }
 
   // High whole-file entropy check for binaries
-  if ((magicInfo.format === 'PE' || magicInfo.format === 'ELF' || magicInfo.format === 'Mach-O') && entropy >= 7.25) {
+  if ((resolvedFormat === 'PE' || resolvedFormat === 'ELF' || resolvedFormat === 'Mach-O') && entropy >= 7.25) {
     findings.push({
       id: 'bin_high_entropy',
       severity: 'high',
@@ -2545,7 +2730,7 @@ export function analyzeBinaryOrFile(
     });
   }
 
-  // Extract IOCs from ALL layers + binary strings combined!
+  // Extract IOCs from ALL layers + document/email/binary strings combined!
   const iocs = extractIOCs(combinedCorpus);
   if (iocs.publicIps.length > 0 || iocs.urls.length > 0) {
     findings.push({
@@ -2596,8 +2781,8 @@ export function analyzeBinaryOrFile(
     analyzedAt: new Date().toISOString(),
     size: bytes.length,
     magicHex,
-    format: magicInfo.format,
-    formatDescription: magicInfo.description,
+    format: resolvedFormat,
+    formatDescription: resolvedDesc,
     scriptLanguage,
     extensionMismatch: magicInfo.extensionMismatch,
     hashes,
@@ -2608,7 +2793,14 @@ export function analyzeBinaryOrFile(
     verdictLabel,
     findings,
     binary,
+    email,
+    office,
+    pdf,
+    lnk,
+    imagePolyglot,
+    certificate,
     archiveEntries,
+    archiveChildren,
     pdfIndicators,
     deobfuscation: {
       layers: deobf.layers,
@@ -2624,6 +2816,93 @@ export function analyzeBinaryOrFile(
 export function analyzePastedText(text: string, label = '粘贴文本/命令分析'): ArtifactAnalysisResult {
   const bytes = new TextEncoder().encode(text);
   return analyzeBinaryOrFile(label, bytes, 'text');
+}
+
+const yieldFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+/**
+ * Non-blocking progressive file analyzer with hard browser size guard (80 MB)
+ * and native hardware-accelerated WebCrypto hashing when available (transparent fallback to Pure-JS on file://).
+ */
+export async function analyzeFileWithProgress(
+  file: File,
+  onProgress?: (p: AnalysisProgress) => void,
+): Promise<ArtifactAnalysisResult> {
+  if (file.size > MAX_BROWSER_FILE_BYTES) {
+    const mb = (file.size / (1024 * 1024)).toFixed(1);
+    const limitMb = Math.round(MAX_BROWSER_FILE_BYTES / (1024 * 1024));
+    throw new Error(
+      `文件「${file.name}」体积为 ${mb} MB，超过浏览器单机安全分析上限 (${limitMb} MB)，已拦截以防止页面卡死。建议在本地提取关键载荷/子文件后再上传分析。`,
+    );
+  }
+
+  onProgress?.({
+    fileName: file.name,
+    fileSize: file.size,
+    stage: '正在从本地磁盘读取文件至浏览器内存...',
+    percent: 15,
+  });
+  await yieldFrame();
+
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+
+  onProgress?.({
+    fileName: file.name,
+    fileSize: file.size,
+    stage: '正在计算 SHA-256 / SHA-1 / MD5 校验指纹...',
+    percent: 40,
+  });
+  await yieldFrame();
+
+  let sha256: string;
+  let sha1: string;
+  const subtle = typeof globalThis !== 'undefined' ? (globalThis.crypto?.subtle ?? null) : null;
+  if (subtle && bytes.length > 64 * 1024) {
+    try {
+      const [h256, h1] = await Promise.all([
+        subtle.digest('SHA-256', bytes),
+        subtle.digest('SHA-1', bytes),
+      ]);
+      sha256 = toHexBytes(new Uint8Array(h256));
+      sha1 = toHexBytes(new Uint8Array(h1));
+    } catch {
+      sha256 = computeSHA256(bytes);
+      await yieldFrame();
+      sha1 = computeSHA1(bytes);
+    }
+  } else {
+    sha256 = computeSHA256(bytes);
+    if (bytes.length > 2 * 1024 * 1024) await yieldFrame();
+    sha1 = computeSHA1(bytes);
+  }
+
+  let md5: string;
+  if (bytes.length > 25 * 1024 * 1024) {
+    // Skip slow pure-JS MD5 on very large binaries (>25 MB) to keep UI snappy; SHA-256 & SHA-1 already computed!
+    md5 = '(大文件快速模式已跳过 MD5，请使用上方 SHA-256 / SHA-1)';
+  } else {
+    if (bytes.length > 2 * 1024 * 1024) await yieldFrame();
+    md5 = computeMD5(bytes);
+  }
+
+  onProgress?.({
+    fileName: file.name,
+    fileSize: file.size,
+    stage: '正在解析文件格式、代码签名、结构与威胁特征...',
+    percent: 75,
+  });
+  await yieldFrame();
+
+  const result = analyzeBinaryOrFile(file.name, bytes, 'file', { md5, sha1, sha256 });
+
+  onProgress?.({
+    fileName: file.name,
+    fileSize: file.size,
+    stage: '分析完成',
+    percent: 100,
+  });
+  return result;
 }
 
 /* ============================================================================

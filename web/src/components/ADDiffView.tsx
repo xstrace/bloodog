@@ -4,13 +4,11 @@ import {
   FileUp,
   GitCompareArrows,
   Network,
-  Pin,
   Sparkles,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
 import type { ADSnapshot, GraphFocusRequest } from '../types/snapshot';
-import type { HostSeverity, MitreTactic } from '../types/triage';
 import { compareADSnapshots, createSimulatedBaseline } from '../engine/adDiff';
 import { formatIsoShort, NodeTypeBadge } from './uiTheme';
 
@@ -20,15 +18,6 @@ interface ADDiffViewProps {
   onSetBaseline: (snap: ADSnapshot | null) => void;
   onUploadBaseline: (file: File) => Promise<void>;
   onFocusGraph: (req: GraphFocusRequest) => void;
-  onPinToStoryboard: (item: {
-    eventTime: string;
-    sourceModule: 'AD';
-    sourceHostOrDomain: string;
-    tactic: MitreTactic;
-    severity: HostSeverity;
-    title: string;
-    evidence: string;
-  }) => void;
 }
 
 export function ADDiffView({
@@ -37,7 +26,6 @@ export function ADDiffView({
   onSetBaseline,
   onUploadBaseline,
   onFocusGraph,
-  onPinToStoryboard,
 }: ADDiffViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -300,28 +288,6 @@ export function ADDiffView({
                       {item.targetName.split('@')[0]}
                     </span>
                   </div>
-                  <button
-                    onClick={() =>
-                      onPinToStoryboard({
-                        eventTime: diff.currentTime,
-                        sourceModule: 'AD',
-                        sourceHostOrDomain: diff.currentDomain,
-                        tactic: '权限提升',
-                        severity: 'critical',
-                        title: `基线漂移新增权限: ${item.sourceName.split('@')[0]} --[${item.edge.type}]--> ${item.targetName.split('@')[0]}`,
-                        evidence: `对比基线 (${formatIsoShort(diff.baselineTime)}) 新增高危控制边 ${item.edge.type}`,
-                      })
-                    }
-                    className="shrink-0 px-2.5 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer inline-flex items-center gap-1"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      color: 'var(--accent)',
-                      border: '1px solid var(--border)',
-                    }}
-                  >
-                    <Pin className="w-3 h-3" />
-                    钉入
-                  </button>
                 </div>
               ))}
             </div>

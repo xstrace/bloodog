@@ -11,13 +11,13 @@ import {
   Code2,
   Cpu,
   Crosshair,
+  Download,
   FileWarning,
   Globe,
   HardDrive,
   KeyRound,
   Layers,
   Network,
-  Pin,
   Plus,
   Search,
   Server,
@@ -25,9 +25,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
-  HostFinding,
   HostTriageSnapshot,
-  MitreTactic,
   StackingItem,
   TriageProcess,
 } from '../types/triage';
@@ -47,15 +45,7 @@ interface HostTriageViewProps {
   theme: ThemeMode;
   onAddHostFiles: (files: FileList) => Promise<void>;
   onRemoveHost: (hostId: string) => void;
-  onPinToStoryboard: (item: {
-    eventTime: string;
-    sourceModule: 'HOST';
-    sourceHostOrDomain: string;
-    tactic: MitreTactic;
-    severity: HostFinding['severity'];
-    title: string;
-    evidence: string;
-  }) => void;
+  onOpenCollectorGuide: () => void;
   onOpenDecoder: (text: string) => void;
   onHuntIoc: (ioc: string) => void;
 }
@@ -79,25 +69,6 @@ const PERSIST_LABELS: Record<string, string> = {
   preload: 'ld.so.preload',
   startup: '启动目录',
 };
-
-function guessTactic(cat: HostFinding['category']): MitreTactic {
-  switch (cat) {
-    case 'process':
-      return '命令执行';
-    case 'network':
-      return '命令控制 (C2)';
-    case 'persistence':
-      return '持久化驻留';
-    case 'account':
-      return '权限提升';
-    case 'event':
-      return '防御规避';
-    case 'command':
-      return '命令执行';
-    default:
-      return '初始访问';
-  }
-}
 
 function formatTs(iso?: string): string {
   if (!iso) return '—';
@@ -315,7 +286,7 @@ export function HostTriageView({
   theme,
   onAddHostFiles,
   onRemoveHost,
-  onPinToStoryboard,
+  onOpenCollectorGuide,
   onOpenDecoder,
   onHuntIoc,
 }: HostTriageViewProps) {
@@ -441,7 +412,7 @@ export function HostTriageView({
   const highCount = activeFindings.filter((f) => f.severity === 'high').length;
 
   return (
-    <div className="min-h-[calc(100vh-54px)] flex flex-col">
+    <div className="min-h-screen flex flex-col">
       {/* Top Host Fleet Strip */}
       <div
         className="px-6 py-2.5 flex flex-wrap items-center gap-2"
@@ -542,13 +513,22 @@ export function HostTriageView({
             e.target.value = '';
           }}
         />
-        <button
-          onClick={() => addInputRef.current?.click()}
-          className="apple-btn-secondary ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-        >
-          <Plus className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-          追加主机取证包 (.zip)
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            onClick={onOpenCollectorGuide}
+            className="apple-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+          >
+            <Download className="w-3.5 h-3.5" style={{ color: 'var(--green)' }} />
+            下载采集脚本
+          </button>
+          <button
+            onClick={() => addInputRef.current?.click()}
+            className="apple-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            追加主机包 (.zip)
+          </button>
+        </div>
       </div>
 
       {/* Sub-view Apple Segmented Navigation Bar */}
@@ -838,27 +818,6 @@ export function HostTriageView({
                                 反查 IP
                               </button>
                             )}
-                            <button
-                              onClick={() =>
-                                onPinToStoryboard({
-                                  eventTime: f.timestamp || new Date().toISOString(),
-                                  sourceModule: 'HOST',
-                                  sourceHostOrDomain: f.hostname,
-                                  tactic: guessTactic(f.category),
-                                  severity: f.severity,
-                                  title: `[${f.hostname}] ${f.title}`,
-                                  evidence: f.evidence,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition"
-                              style={{
-                                backgroundColor: 'var(--accent-soft)',
-                                color: 'var(--accent)',
-                              }}
-                            >
-                              <Pin className="w-3 h-3" />
-                              钉到案情线
-                            </button>
                           </div>
                         </div>
 
@@ -1081,7 +1040,7 @@ export function HostTriageView({
                               </td>
                               <td className="py-2.5 px-4 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">
-                                  {hasEnc && (
+                                  {hasEnc ? (
                                     <button
                                       onClick={() => onOpenDecoder(proc.cmdline)}
                                       className="px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
@@ -1090,31 +1049,11 @@ export function HostTriageView({
                                         color: 'var(--purple)',
                                       }}
                                     >
-                                      解码
+                                      解码载荷
                                     </button>
+                                  ) : (
+                                    <span style={{ color: 'var(--text-tertiary)' }}>—</span>
                                   )}
-                                  <button
-                                    onClick={() =>
-                                      onPinToStoryboard({
-                                        eventTime: proc.startTime || host.metadata.collectedAt,
-                                        sourceModule: 'HOST',
-                                        sourceHostOrDomain: host.metadata.hostname,
-                                        tactic: '命令执行',
-                                        severity: isSusp ? 'critical' : 'medium',
-                                        title: `[${host.metadata.hostname}] 进程 ${proc.name} (PID ${proc.pid})`,
-                                        evidence: `User=${proc.user} | Exe=${proc.exe} | Cmd=${proc.cmdline}`,
-                                      })
-                                    }
-                                    className="px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer inline-flex items-center gap-1"
-                                    style={{
-                                      backgroundColor: 'var(--accent-soft)',
-                                      color: 'var(--accent)',
-                                    }}
-                                    title="钉到案情故事板"
-                                  >
-                                    <Pin className="w-3 h-3" />
-                                    钉入
-                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -1382,7 +1321,7 @@ export function HostTriageView({
                             </td>
                             <td className="py-2.5 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex gap-1.5">
-                                {/-enc/i.test(p.command) && (
+                                {/-enc/i.test(p.command) ? (
                                   <button
                                     onClick={() => onOpenDecoder(p.command)}
                                     className="px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
@@ -1391,30 +1330,11 @@ export function HostTriageView({
                                       color: 'var(--purple)',
                                     }}
                                   >
-                                    解码
+                                    解码载荷
                                   </button>
+                                ) : (
+                                  <span style={{ color: 'var(--text-tertiary)' }}>—</span>
                                 )}
-                                <button
-                                  onClick={() =>
-                                    onPinToStoryboard({
-                                      eventTime: p.modifiedAt || h.metadata.collectedAt,
-                                      sourceModule: 'HOST',
-                                      sourceHostOrDomain: h.metadata.hostname,
-                                      tactic: '持久化驻留',
-                                      severity: isRisky ? 'critical' : 'medium',
-                                      title: `[${h.metadata.hostname}] 持久化 (${p.category}): ${p.name}`,
-                                      evidence: `${p.path} → ${p.command}`,
-                                    })
-                                  }
-                                  className="px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer inline-flex items-center gap-1"
-                                  style={{
-                                    backgroundColor: 'var(--accent-soft)',
-                                    color: 'var(--accent)',
-                                  }}
-                                >
-                                  <Pin className="w-3 h-3" />
-                                  钉入
-                                </button>
                               </div>
                             </td>
                           </tr>
@@ -1646,32 +1566,6 @@ export function HostTriageView({
                           {ev.title}
                         </span>
                       </div>
-                      <button
-                        onClick={() =>
-                          onPinToStoryboard({
-                            eventTime: ev.timestamp,
-                            sourceModule: 'HOST',
-                            sourceHostOrDomain: ev.hostname,
-                            tactic:
-                              ev.kind === 'login'
-                                ? '内网横向'
-                                : ev.kind === 'persistence'
-                                  ? '持久化驻留'
-                                  : '命令执行',
-                            severity: ev.severity === 'info' ? 'medium' : ev.severity,
-                            title: `[${ev.hostname}] ${ev.title}`,
-                            evidence: ev.detail,
-                          })
-                        }
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer inline-flex items-center gap-1"
-                        style={{
-                          backgroundColor: 'var(--accent-soft)',
-                          color: 'var(--accent)',
-                        }}
-                      >
-                        <Pin className="w-3 h-3" />
-                        钉入案情
-                      </button>
                     </div>
                     <div
                       className="font-mono text-[11.5px] break-all"

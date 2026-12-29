@@ -193,4 +193,4 @@ export interface StoryboardItem {
   note: string;
 }
 
-export type WorkspaceModule = 'ad' | 'host' | 'artifact' | 'storyboard';
+export type WorkspaceModule = 'text' | 'file' | 'host' | 'ad';

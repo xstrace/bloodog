@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { deflateSync, gzipSync, strToU8, zipSync } from 'fflate';
 import {
   analyzeBinaryOrFile,
+  analyzeFileWithProgress,
   analyzePastedText,
   bruteforceSingleByteXor,
   calcEntropy,
@@ -14,6 +15,7 @@ import {
   createDemoObfuscatedPowerShell,
   createDemoWindowsPE,
   detectScriptLanguage,
+  MAX_BROWSER_FILE_BYTES,
   runDeobfuscationPipeline,
 } from '../artifactAnalyzer';
 
@@ -187,9 +189,27 @@ describe('Archive (ZIP / Office Macro) & PDF Inspection', () => {
       'Invoice.pdf.exe': strToU8('MZ_FAKE_EXEC'),
     });
     const res = analyzeBinaryOrFile('salary_2025.docm', archive, 'file');
-    expect(res.format).toBe('ZIP');
+    expect(res.format).toBe('Office');
     expect(res.archiveEntries?.length).toBe(3);
-    expect(res.findings.some((f) => f.id === 'zip_susp' && f.severity === 'critical')).toBe(true);
+    expect(res.findings.some((f) => f.id === 'office_vba' && f.severity === 'critical')).toBe(true);
+  });
+
+  it('rejects oversized files (> 80 MB) safely without allocating memory & reports async progress', async () => {
+    // Simulate an oversized File object (> MAX_BROWSER_FILE_BYTES)
+    const hugeFakeFile = {
+      name: 'huge_disk_image.iso',
+      size: MAX_BROWSER_FILE_BYTES + 1024,
+      arrayBuffer: async () => new ArrayBuffer(0),
+    } as unknown as File;
+
+    await expect(analyzeFileWithProgress(hugeFakeFile)).rejects.toThrow(/80 MB/);
+
+    const sample = createDemoWindowsPE();
+    const stages: number[] = [];
+    const realFile = new File([sample.bytes], sample.name);
+    const out = await analyzeFileWithProgress(realFile, (p) => stages.push(p.percent));
+    expect(out.format).toBe('PE');
+    expect(stages[stages.length - 1]).toBe(100);
   });
 
   it('detects active /JavaScript and /OpenAction indicators in PDF files', () => {

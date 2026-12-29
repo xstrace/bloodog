@@ -7,39 +7,40 @@ import {
   FileUp,
   GitCompareArrows,
   LayoutDashboard,
+  Lock,
   Moon,
   Network,
-  Pin,
   Search,
   Server,
   ShieldAlert,
   Sparkles,
   Sun,
+  Terminal,
   Wrench,
 } from 'lucide-react';
 import type {
   ADSnapshot,
   AppView,
   GraphFocusRequest,
-  RiskFinding,
   RiskSeverity,
 } from './types/snapshot';
-import type {
-  HostSeverity,
-  HostTriageSnapshot,
-  MitreTactic,
-  StoryboardItem,
-  WorkspaceModule,
-} from './types/triage';
+import type { HostTriageSnapshot, WorkspaceModule } from './types/triage';
 import { validateSnapshot } from './engine/loader';
 import { parseAnyEvidenceFile, validateHostTriage } from './engine/evidenceLoader';
 import { ADGraphEngine } from './engine/graphEngine';
 import { runSecurityAudit } from './engine/riskRules';
 import { downloadHtmlReport } from './engine/reportExport';
-import { analyzeHostFleet } from './engine/hostRules';
+import {
+  analyzeFileWithProgress,
+  MAX_BROWSER_FILE_BYTES,
+  type AnalysisProgress,
+  type ArtifactAnalysisResult,
+} from './engine/artifactAnalyzer';
 import demoSnapshotRaw from './engine/demoSnapshot.json';
 import demoTriageFleetRaw from './engine/demoTriageFleet.json';
-import { UploadLanding } from './components/UploadLanding';
+import { TextAnalyzerView } from './components/TextAnalyzerView';
+import { FileAnalyzerView } from './components/FileAnalyzerView';
+import { CollectorGuidePanel } from './components/CollectorGuidePanel';
 import { DashboardView } from './components/DashboardView';
 import { GlobalExplorerView } from './components/GlobalExplorerView';
 import { GraphView } from './components/GraphView';
@@ -47,28 +48,23 @@ import { RisksView } from './components/RisksView';
 import { AssetsView } from './components/AssetsView';
 import { ADDiffView } from './components/ADDiffView';
 import { HostTriageView } from './components/HostTriageView';
-import { ArtifactAnalyzerView } from './components/ArtifactAnalyzerView';
-import { StoryboardView } from './components/StoryboardView';
 import { IRToolboxDrawer, type ToolboxTab } from './components/IRToolboxDrawer';
+import { LoadingProgressOverlay } from './components/LoadingProgressOverlay';
 import { NodeInspector } from './components/NodeInspector';
 import { NODE_STYLE_META, type ThemeMode } from './components/uiTheme';
-import {
-  analyzeBinaryOrFile,
-  type ArtifactAnalysisResult,
-} from './engine/artifactAnalyzer';
 
 function getInitialTheme(): ThemeMode {
   try {
     const saved = window.localStorage.getItem('bloodog-theme');
     if (saved === 'dark') return 'dark';
   } catch {
-    // Ignore storage errors in sandboxed/private mode
+    // Ignore in restricted storage environments
   }
   return 'light';
 }
 
 export function App() {
-  // Appearance Theme (Default: Apple Crisp Light Mode, toggleable to macOS Dark Mode)
+  // Appearance Theme: Apple Light default, toggleable to macOS Dark
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
 
   useEffect(() => {
@@ -82,38 +78,38 @@ export function App() {
 
   const toggleTheme = () => setTheme((t) => (t === 'light' ? 'dark' : 'light'));
 
-  // Multi-module Evidence State
-  const [adSnapshot, setAdSnapshot] = useState<ADSnapshot | null>(null);
-  const [adBaseline, setAdBaseline] = useState<ADSnapshot | null>(null);
-  const [hosts, setHosts] = useState<HostTriageSnapshot[]>([]);
+  // Primary Left-Sidebar Navigation (Default: 1st item = Text Analysis!)
+  const [module, setModule] = useState<WorkspaceModule>('text');
+
+  // Module Data States
   const [artifacts, setArtifacts] = useState<ArtifactAnalysisResult[]>([]);
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
-  const [enteredWorkspace, setEnteredWorkspace] = useState(false);
-  const [storyboard, setStoryboard] = useState<StoryboardItem[]>([]);
+  const [hosts, setHosts] = useState<HostTriageSnapshot[]>([]);
+  const [adSnapshot, setAdSnapshot] = useState<ADSnapshot | null>(null);
+  const [adBaseline, setAdBaseline] = useState<ADSnapshot | null>(null);
 
-  // Active Navigation State
-  const [module, setModule] = useState<WorkspaceModule>('ad');
+  // AD Sub-navigation & Focus State
   const [adView, setAdView] = useState<AppView>('dashboard');
-  const [loading, setLoading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-
-  // AD Sub-state
   const [focusRequest, setFocusRequest] = useState<GraphFocusRequest | null>(null);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [riskSeverityFilter, setRiskSeverityFilter] = useState<RiskSeverity | 'all'>('all');
   const [drawerNodeId, setDrawerNodeId] = useState<string | null>(null);
 
-  // Toolbox Drawer State
+  // Collector Guide Modal (on-demand download when data is already loaded)
+  const [collectorModal, setCollectorModal] = useState<'host' | 'ad' | null>(null);
+
+  // Global Quick Tools Drawer (IOC Cross-Evidence Hunter + Event ID / Port Cheatsheet)
   const [toolboxOpen, setToolboxOpen] = useState(false);
-  const [toolboxTab, setToolboxTab] = useState<ToolboxTab>('decoder');
+  const [toolboxTab, setToolboxTab] = useState<ToolboxTab>('ioc');
   const [toolboxText, setToolboxText] = useState('');
 
-  // Global AD Search
+  // AD Spotlight Search & Feedback Toast
   const [globalQuery, setGlobalQuery] = useState('');
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<AnalysisProgress | null>(null);
   const globalSearchRef = useRef<HTMLInputElement>(null);
-  const hiddenFileInputRef = useRef<HTMLInputElement>(null);
+  const adFileInputRef = useRef<HTMLInputElement>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -151,38 +147,50 @@ export function App() {
     return engine.searchNodes(globalQuery, 10);
   }, [engine, globalQuery]);
 
-  const handleFilesSelected = async (files: FileList) => {
-    setLoading(true);
-    setUploadError(null);
-    let loadedAdCount = 0;
+  const handleEvidenceUpload = async (files: FileList, preferredTarget?: 'host' | 'ad') => {
+    let loadedAd = 0;
     const newHosts: HostTriageSnapshot[] = [];
-    const newArtifacts: ArtifactAnalysisResult[] = [];
+    const newFiles: ArtifactAnalysisResult[] = [];
+    const errors: string[] = [];
 
     try {
       for (const file of Array.from(files)) {
-        const lower = file.name.toLowerCase();
-        const maybeEvidence =
-          lower.endsWith('.json') || lower.endsWith('.gz') || lower.endsWith('.zip');
-        let handledAsEvidence = false;
+        if (file.size > MAX_BROWSER_FILE_BYTES) {
+          const mb = (file.size / (1024 * 1024)).toFixed(1);
+          errors.push(`「${file.name}」(${mb} MB) 超过浏览器 80 MB 分析上限，已跳过`);
+          continue;
+        }
+        setUploadProgress({
+          fileName: file.name,
+          fileSize: file.size,
+          stage: '正在本地解压并校验证据格式...',
+          percent: 30,
+        });
+        await new Promise((r) => setTimeout(r, 20));
 
-        if (maybeEvidence) {
+        let handled = false;
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith('.json') || lower.endsWith('.gz') || lower.endsWith('.zip')) {
           try {
             const res = await parseAnyEvidenceFile(file);
             if (res.kind === 'ad') {
               setAdSnapshot(res.snapshot);
-              loadedAdCount++;
+              loadedAd++;
             } else {
               newHosts.push(...res.snapshots);
             }
-            handledAsEvidence = true;
+            handled = true;
           } catch {
-            // Not an AD or Host Triage package — fall through to Universal File Analyzer!
+            // Fall back to universal file analyzer
           }
         }
-
-        if (!handledAsEvidence) {
-          const buf = await file.arrayBuffer();
-          newArtifacts.push(analyzeBinaryOrFile(file.name, new Uint8Array(buf), 'file'));
+        if (!handled) {
+          try {
+            const art = await analyzeFileWithProgress(file, (p) => setUploadProgress(p));
+            newFiles.push(art);
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : `${file.name} 解析失败`);
+          }
         }
       }
 
@@ -193,32 +201,36 @@ export function App() {
           return Array.from(map.values());
         });
       }
-
-      if (newArtifacts.length > 0) {
-        setArtifacts((prev) => [...newArtifacts, ...prev]);
-        setActiveArtifactId(newArtifacts[0].id);
+      if (newFiles.length > 0) {
+        setArtifacts((prev) => [...newFiles, ...prev]);
+        setActiveArtifactId(newFiles[0].id);
       }
 
-      if (newArtifacts.length > 0 && loadedAdCount === 0 && newHosts.length === 0) {
-        setModule('artifact');
-        setEnteredWorkspace(true);
-        showToast(`已在本地完成 ${newArtifacts.length} 个文件的静态分析`);
-      } else if (newHosts.length > 0 && loadedAdCount === 0) {
-        setModule('host');
-        showToast(`已导入 ${newHosts.length} 台主机取证快照`);
-      } else if (loadedAdCount > 0 && newHosts.length === 0) {
+      if (loadedAd > 0) {
         setModule('ad');
         setAdView('dashboard');
         setDrawerNodeId(null);
+        setCollectorModal(null);
         showToast('已导入 AD 域安全快照');
-      } else if (loadedAdCount > 0 || newHosts.length > 0) {
+      } else if (newHosts.length > 0) {
         setModule('host');
-        showToast(`已联合导入多源证据`);
+        setCollectorModal(null);
+        showToast(`已导入 ${newHosts.length} 台主机取证快照`);
+      } else if (newFiles.length > 0) {
+        setModule('file');
+        showToast(
+          preferredTarget
+            ? `未识别为标准采集包，已自动转入「文件分析」完成深度解析`
+            : `已完成 ${newFiles.length} 个文件的深度分析`,
+        );
+      }
+      if (errors.length > 0) {
+        showToast(errors[0]);
       }
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : '证据文件解析失败');
+      showToast(err instanceof Error ? err.message : '文件解析失败');
     } finally {
-      setLoading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -226,7 +238,7 @@ export function App() {
     try {
       const res = await parseAnyEvidenceFile(file);
       if (res.kind !== 'ad') {
-        showToast('请上传 AD 域快照文件 (.json/.json.gz) 作为对比基线');
+        showToast('请上传 AD 域快照 (.json/.json.gz) 作为对比基线');
         return;
       }
       setAdBaseline(res.snapshot);
@@ -236,116 +248,22 @@ export function App() {
     }
   };
 
-  const loadAdDemoData = () => {
-    const parsed = validateSnapshot(demoSnapshotRaw);
-    setAdSnapshot(parsed);
-    return parsed;
+  const handleLoadAdDemo = () => {
+    setAdSnapshot(validateSnapshot(demoSnapshotRaw));
+    setModule('ad');
+    setAdView('dashboard');
+    setCollectorModal(null);
+    showToast('已加载模拟企业域 CORP.LOCAL 演练数据');
   };
 
-  const loadHostDemoData = () => {
+  const handleLoadHostDemo = () => {
     const fleet = (demoTriageFleetRaw as any[]).map((h, i) =>
       validateHostTriage(h, `demo_host_${i}`),
     );
     setHosts(fleet);
-    return fleet;
-  };
-
-  const handleLoadFullDemo = () => {
-    setUploadError(null);
-    loadAdDemoData();
-    loadHostDemoData();
     setModule('host');
-    showToast('已加载全场景联合演练：AD 域 CORP.LOCAL + 3 台内网主机');
-  };
-
-  const handleLoadAdDemo = () => {
-    setUploadError(null);
-    loadAdDemoData();
-    setModule('ad');
-    setAdView('dashboard');
-  };
-
-  const handleLoadHostDemo = () => {
-    setUploadError(null);
-    loadHostDemoData();
-    setModule('host');
-  };
-
-  const pinToStoryboard = (
-    item: Omit<StoryboardItem, 'id' | 'pinnedAt' | 'note'> & { note?: string },
-  ) => {
-    const next: StoryboardItem = {
-      id: `sb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      pinnedAt: new Date().toISOString(),
-      note: item.note || '',
-      ...item,
-    };
-    setStoryboard((prev) => [...prev, next]);
-    showToast('已钉入「案情故事板」');
-  };
-
-  const handlePinAdFinding = (finding: RiskFinding) => {
-    pinToStoryboard({
-      eventTime: adSnapshot?.metadata.collectedAt || new Date().toISOString(),
-      sourceModule: 'AD',
-      sourceHostOrDomain: adSnapshot?.metadata.domain || 'AD',
-      tactic:
-        finding.category === 'privilege_path' || finding.category === 'acl'
-          ? '权限提升'
-          : finding.category === 'kerberos'
-            ? '凭证窃取'
-            : '内网横向',
-      severity: finding.severity as HostSeverity,
-      title: `[${finding.ruleId}] ${finding.title}`,
-      evidence: finding.summary,
-    });
-  };
-
-  const handleAutoPopulateStoryboard = () => {
-    const generated: StoryboardItem[] = [];
-    if (hosts.length > 0) {
-      const hAudit = analyzeHostFleet(hosts);
-      for (const f of hAudit.findings.filter((x) => x.severity === 'critical').slice(0, 5)) {
-        generated.push({
-          id: `sb_auto_${generated.length + 1}`,
-          pinnedAt: new Date().toISOString(),
-          eventTime: f.timestamp || new Date().toISOString(),
-          sourceModule: 'HOST',
-          sourceHostOrDomain: f.hostname,
-          tactic:
-            f.category === 'network'
-              ? '命令控制 (C2)'
-              : f.category === 'persistence'
-                ? '持久化驻留'
-                : f.category === 'event'
-                  ? '防御规避'
-                  : '命令执行',
-          severity: f.severity,
-          title: `[${f.hostname}] ${f.title}`,
-          evidence: f.evidence,
-          note: '',
-        });
-      }
-    }
-    if (audit && adSnapshot) {
-      for (const f of audit.findings.filter((x) => x.severity === 'critical').slice(0, 2)) {
-        generated.push({
-          id: `sb_auto_ad_${generated.length + 1}`,
-          pinnedAt: new Date().toISOString(),
-          eventTime: adSnapshot.metadata.collectedAt,
-          sourceModule: 'AD',
-          sourceHostOrDomain: adSnapshot.metadata.domain,
-          tactic: '权限提升',
-          severity: 'critical',
-          title: `[AD ${f.ruleId}] ${f.title}`,
-          evidence: f.summary,
-          note: '',
-        });
-      }
-    }
-    generated.sort((a, b) => Date.parse(a.eventTime) - Date.parse(b.eventTime));
-    setStoryboard(generated);
-    showToast(`已自动归集 ${generated.length} 条关键证据至案情故事板`);
+    setCollectorModal(null);
+    showToast('已加载 3 台主机入侵演练包');
   };
 
   const handleFocusGraph = (req: GraphFocusRequest) => {
@@ -383,602 +301,486 @@ export function App() {
     setToolboxOpen(true);
   };
 
-  const hasAnyEvidence =
-    enteredWorkspace ||
-    Boolean(adSnapshot) ||
-    hosts.length > 0 ||
-    artifacts.length > 0 ||
-    storyboard.length > 0;
-
-  if (!hasAnyEvidence) {
-    return (
-      <>
-        <UploadLanding
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onFilesSelected={handleFilesSelected}
-          onLoadFullDemo={handleLoadFullDemo}
-          onLoadAdDemo={handleLoadAdDemo}
-          onLoadHostDemo={handleLoadHostDemo}
-          onOpenArtifactAnalyzer={() => {
-            setEnteredWorkspace(true);
-            setModule('artifact');
-          }}
-          onOpenToolbox={() => {
-            setToolboxTab('decoder');
-            setToolboxOpen(true);
-          }}
-          error={uploadError}
-          loading={loading}
-        />
-        <IRToolboxDrawer
-          open={toolboxOpen}
-          initialTab={toolboxTab}
-          initialText={toolboxText}
-          adSnapshot={adSnapshot}
-          hosts={hosts}
-          onClose={() => setToolboxOpen(false)}
-        />
-      </>
-    );
-  }
-
   const adCritHigh = audit
     ? audit.posture.countsBySeverity.critical + audit.posture.countsBySeverity.high
     : 0;
 
+  const navItems: Array<{
+    id: WorkspaceModule;
+    label: string;
+    subtitle: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: string | number;
+    badgeTone?: 'accent' | 'green' | 'purple';
+  }> = [
+    {
+      id: 'text',
+      label: '文本分析',
+      subtitle: '混淆命令 · 邮件头 · JWT',
+      icon: Terminal,
+    },
+    {
+      id: 'file',
+      label: '文件分析',
+      subtitle: 'EML · Office · PDF · 二进制',
+      icon: FileSearch,
+      badge: artifacts.length > 0 ? artifacts.length : undefined,
+      badgeTone: 'purple',
+    },
+    {
+      id: 'host',
+      label: '主机取证',
+      subtitle: 'Linux · Win · macOS 多机',
+      icon: Server,
+      badge: hosts.length > 0 ? hosts.length : undefined,
+      badgeTone: 'green',
+    },
+    {
+      id: 'ad',
+      label: 'AD 域安全',
+      subtitle: adSnapshot ? adSnapshot.metadata.domain : '权限路径 · ACL · 基线 Diff',
+      icon: Network,
+      badge: adSnapshot ? (adCritHigh > 0 ? adCritHigh : '已载') : undefined,
+      badgeTone: 'accent',
+    },
+  ];
+
   return (
     <div
-      className="min-h-screen flex flex-col"
+      className="min-h-screen flex"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
-      {/* Persistent Apple macOS Translucent Top Toolbar */}
-      <header className="h-[54px] sticky top-0 z-30 apple-glass-bar px-4 lg:px-5 flex items-center gap-3">
-        {/* Brand */}
-        <button
-          onClick={() => (module === 'ad' ? setAdView('dashboard') : setModule('host'))}
-          className="flex items-center gap-2.5 shrink-0 cursor-pointer group"
-        >
-          <div
-            className="w-8 h-8 rounded-[9px] flex items-center justify-center shadow-sm"
-            style={{
-              background: 'linear-gradient(145deg, #007AFF 0%, #5856D6 100%)',
-            }}
-          >
-            <Network className="w-4 h-4 text-white" />
-          </div>
-          <div className="text-left hidden sm:block">
+      {/* Fixed macOS Sequoia Left Sidebar Navigation */}
+      <aside
+        className="w-[228px] shrink-0 h-screen sticky top-0 flex flex-col justify-between select-none z-30"
+        style={{
+          backgroundColor: 'var(--bg-surface-alt)',
+          borderRight: '1px solid var(--border)',
+        }}
+      >
+        {/* Top Brand + Primary Nav */}
+        <div className="p-3.5 space-y-5 overflow-y-auto">
+          {/* Minimal Apple Brand Header */}
+          <div className="px-2 pt-1 flex items-center gap-2.5">
             <div
-              className="text-[14px] font-semibold leading-none tracking-tight"
-              style={{ color: 'var(--text-primary)' }}
+              className="w-8 h-8 rounded-[9px] flex items-center justify-center shadow-sm shrink-0"
+              style={{ background: 'linear-gradient(145deg, #007AFF 0%, #5856D6 100%)' }}
             >
-              BloodDog IR
+              <Network className="w-4 h-4 text-white" />
             </div>
-            <div
-              className="text-[10.5px] font-mono mt-0.5"
-              style={{ color: 'var(--text-tertiary)' }}
-            >
-              {adSnapshot ? adSnapshot.metadata.domain : `${hosts.length} 台主机取证`}
-            </div>
-          </div>
-        </button>
-
-        {/* Primary Apple Segmented Control Module Switcher */}
-        <nav className="apple-segmented">
-          <button
-            onClick={() => {
-              setModule('ad');
-              setDrawerNodeId(null);
-            }}
-            data-active={module === 'ad'}
-            className="apple-segmented-item inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-          >
-            <Network className="w-3.5 h-3.5" />
-            AD 域安全
-            {adSnapshot && (
-              <span
-                className="px-1.5 rounded-full text-[10px] font-mono font-semibold"
-                style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  color: 'var(--accent)',
-                }}
-              >
-                1
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => {
-              setModule('host');
-              setDrawerNodeId(null);
-            }}
-            data-active={module === 'host'}
-            className="apple-segmented-item inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-          >
-            <Server className="w-3.5 h-3.5" />
-            主机取证
-            {hosts.length > 0 && (
-              <span
-                className="px-1.5 rounded-full text-[10px] font-mono font-semibold"
-                style={{
-                  backgroundColor: 'var(--green-soft)',
-                  color: 'var(--green)',
-                }}
-              >
-                {hosts.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => {
-              setModule('artifact');
-              setDrawerNodeId(null);
-            }}
-            data-active={module === 'artifact'}
-            className="apple-segmented-item inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-          >
-            <FileSearch className="w-3.5 h-3.5" />
-            文件与载荷
-            {artifacts.length > 0 && (
-              <span
-                className="px-1.5 rounded-full text-[10px] font-mono font-semibold"
-                style={{
-                  backgroundColor: 'var(--purple-soft)',
-                  color: 'var(--purple)',
-                }}
-              >
-                {artifacts.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => {
-              setModule('storyboard');
-              setDrawerNodeId(null);
-            }}
-            data-active={module === 'storyboard'}
-            className="apple-segmented-item inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-          >
-            <Pin className="w-3.5 h-3.5" />
-            案情故事板
-            {storyboard.length > 0 && (
-              <span
-                className="px-1.5 rounded-full text-[10px] font-mono font-semibold"
-                style={{
-                  backgroundColor: 'var(--orange-soft)',
-                  color: 'var(--orange)',
-                }}
-              >
-                {storyboard.length}
-              </span>
-            )}
-          </button>
-        </nav>
-
-        {/* Global Spotlight Search (when in AD mode) */}
-        {module === 'ad' && adSnapshot ? (
-          <div className="relative ml-auto hidden lg:block w-56 xl:w-68">
-            <Search
-              className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2"
-              style={{ color: 'var(--text-tertiary)' }}
-            />
-            <input
-              ref={globalSearchRef}
-              type="text"
-              value={globalQuery}
-              onFocus={() => setGlobalSearchOpen(true)}
-              onBlur={() => setTimeout(() => setGlobalSearchOpen(false), 180)}
-              onChange={(e) => {
-                setGlobalQuery(e.target.value);
-                setGlobalSearchOpen(true);
-              }}
-              placeholder="搜索用户/组/主机... (⌘K)"
-              className="apple-input w-full pl-8 pr-3 py-1.5 text-[12px]"
-            />
-            {globalSearchOpen && globalResults.length > 0 && (
+            <div className="min-w-0">
               <div
-                className="absolute right-0 left-0 top-full mt-1.5 z-50 rounded-2xl max-h-72 overflow-y-auto py-1"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  border: '1px solid var(--border-strong)',
-                  boxShadow: 'var(--shadow-elevated)',
-                }}
+                className="text-[14.5px] font-semibold leading-tight tracking-tight"
+                style={{ color: 'var(--text-primary)' }}
               >
-                {globalResults.map((n) => (
-                  <button
-                    key={n.id}
-                    onMouseDown={() => {
-                      setGlobalQuery('');
-                      setGlobalSearchOpen(false);
-                      handleFocusGraph({ mode: 'node', nodeId: n.id });
-                    }}
-                    className="w-full px-3.5 py-2 text-left hover:bg-[var(--bg-hover)] flex items-center justify-between gap-2 text-[12px] cursor-pointer transition"
-                  >
-                    <div className="min-w-0">
-                      <div
-                        className="truncate font-medium"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        {n.name}
-                      </div>
-                      <div
-                        className="text-[10.5px] truncate"
-                        style={{ color: 'var(--text-tertiary)' }}
-                      >
-                        {n.properties.description || n.sid || n.distinguishedName}
-                      </div>
-                    </div>
-                    <span
-                      className="text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0"
-                      style={{
-                        backgroundColor: NODE_STYLE_META[n.type].softVar,
-                        color: NODE_STYLE_META[n.type].textVar,
-                      }}
-                    >
-                      {n.type}
-                    </span>
-                  </button>
-                ))}
+                BloodDog
               </div>
-            )}
+              <div className="text-[10.5px]" style={{ color: 'var(--text-tertiary)' }}>
+                离线安全分析工作台
+              </div>
+            </div>
           </div>
-        ) : (
-          <div className="ml-auto" />
-        )}
 
-        {/* Right macOS Toolbar Actions */}
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Light / Dark Appearance Switcher */}
-          <button
-            onClick={toggleTheme}
-            className="apple-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[12px]"
-            title={theme === 'light' ? '切换至深色外观' : '切换至浅色外观'}
-            aria-label="切换浅色/深色主题"
-          >
-            {theme === 'light' ? (
-              <>
-                <Moon className="w-3.5 h-3.5" style={{ color: 'var(--indigo)' }} />
-                <span className="hidden xl:inline">深色</span>
-              </>
-            ) : (
-              <>
-                <Sun className="w-3.5 h-3.5" style={{ color: 'var(--orange-solid)' }} />
-                <span className="hidden xl:inline">浅色</span>
-              </>
-            )}
-          </button>
+          {/* Primary Module List (Exact Requested Order) */}
+          <nav className="space-y-1">
+            <div
+              className="px-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              分析模块
+            </div>
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = module === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setModule(item.id);
+                    setDrawerNodeId(null);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-[10px] text-left flex items-center gap-2.5 transition cursor-pointer"
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--accent)',
+                          color: '#ffffff',
+                          boxShadow: '0 2px 8px rgba(0, 122, 255, 0.25)',
+                        }
+                      : {
+                          color: 'var(--text-primary)',
+                        }
+                  }
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-semibold leading-tight">{item.label}</div>
+                    <div
+                      className="text-[10.5px] truncate mt-0.5"
+                      style={{ color: active ? 'rgba(255,255,255,0.82)' : 'var(--text-tertiary)' }}
+                    >
+                      {item.subtitle}
+                    </div>
+                  </div>
+                  {item.badge !== undefined && (
+                    <span
+                      className="px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold shrink-0"
+                      style={
+                        active
+                          ? { backgroundColor: 'rgba(255,255,255,0.22)', color: '#ffffff' }
+                          : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }
+                      }
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
+          {/* Indented AD Sub-Views when AD is active & loaded */}
+          {module === 'ad' && adSnapshot && (
+            <div
+              className="space-y-0.5 pt-2"
+              style={{ borderTop: '1px solid var(--border-subtle)' }}
+            >
+              <div
+                className="px-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                AD 域视图
+              </div>
+              {[
+                { id: 'dashboard', label: '态势总览', icon: LayoutDashboard },
+                { id: 'global', label: '全局纵览', icon: Compass },
+                { id: 'graph', label: '关系图谱', icon: Network },
+                {
+                  id: 'risks',
+                  label: '安全风险',
+                  icon: ShieldAlert,
+                  badge: adCritHigh > 0 ? adCritHigh : undefined,
+                },
+                { id: 'assets', label: '身份资产', icon: Database },
+                { id: 'diff', label: '快照对比 Diff', icon: GitCompareArrows },
+              ].map((sub) => {
+                const SIcon = sub.icon;
+                const active = adView === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    onClick={() => {
+                      setAdView(sub.id as AppView);
+                      setDrawerNodeId(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-[12.5px] flex items-center gap-2 transition cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={
+                      active
+                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 600 }
+                        : { color: 'var(--text-secondary)', fontWeight: 500 }
+                    }
+                  >
+                    <SIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="flex-1 text-left">{sub.label}</span>
+                    {sub.badge !== undefined && (
+                      <span
+                        className="px-1.5 rounded-full font-mono text-[10px] font-semibold"
+                        style={{ backgroundColor: 'var(--red-soft)', color: 'var(--red)' }}
+                      >
+                        {sub.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Sidebar Utilities */}
+        <div
+          className="p-3 space-y-1.5"
+          style={{ borderTop: '1px solid var(--border)' }}
+        >
           <button
             onClick={() => {
-              setToolboxTab('ioc');
+              setToolboxTab('cheatsheet');
               setToolboxOpen(true);
             }}
-            className="apple-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[12px]"
-            title="打开离线解码 / 跨证据 IOC 反查 / Event ID 速查工具箱"
+            className="w-full px-2.5 py-1.5 rounded-lg text-[12px] font-medium flex items-center gap-2 transition cursor-pointer hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
           >
             <Wrench className="w-3.5 h-3.5" style={{ color: 'var(--orange-solid)' }} />
-            <span className="hidden md:inline">工具箱</span>
+            <span>速查手册与全局反查</span>
           </button>
 
-          {module === 'ad' && adSnapshot && engine && audit && (
+          <button
+            onClick={toggleTheme}
+            aria-label="切换浅色/深色主题"
+            className="w-full px-2.5 py-1.5 rounded-lg text-[12px] font-medium flex items-center justify-between transition cursor-pointer hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <span className="inline-flex items-center gap-2">
+              {theme === 'light' ? (
+                <Moon className="w-3.5 h-3.5" style={{ color: 'var(--indigo)' }} />
+              ) : (
+                <Sun className="w-3.5 h-3.5" style={{ color: 'var(--orange-solid)' }} />
+              )}
+              <span>{theme === 'light' ? '切换深色外观' : '切换浅色外观'}</span>
+            </span>
+          </button>
+
+          <div
+            className="px-2.5 pt-1.5 flex items-center gap-1.5 text-[10.5px]"
+            style={{ color: 'var(--text-tertiary)' }}
+          >
+            <Lock className="w-3 h-3" style={{ color: 'var(--green)' }} />
+            <span>100% 本地运行 · 零外发</span>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Contextual Slim Top Bar ONLY for AD when snapshot is loaded */}
+        {module === 'ad' && adSnapshot && engine && audit && (
+          <header className="h-[52px] sticky top-0 z-20 apple-glass-bar px-5 flex items-center gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[13.5px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                {adSnapshot.metadata.domain}
+              </span>
+              <span
+                className="text-[11px] font-mono px-2 py-0.5 rounded-full hidden sm:inline"
+                style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+              >
+                {adSnapshot.nodes.length} 对象 · {adSnapshot.edges.length} 边
+              </span>
+            </div>
+
+            {/* AD Quick Spotlight Search */}
+            <div className="relative ml-auto w-56 xl:w-72">
+              <Search
+                className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2"
+                style={{ color: 'var(--text-tertiary)' }}
+              />
+              <input
+                ref={globalSearchRef}
+                type="text"
+                value={globalQuery}
+                onFocus={() => setGlobalSearchOpen(true)}
+                onBlur={() => setTimeout(() => setGlobalSearchOpen(false), 180)}
+                onChange={(e) => {
+                  setGlobalQuery(e.target.value);
+                  setGlobalSearchOpen(true);
+                }}
+                placeholder="检索 AD 用户/组/主机... (⌘K)"
+                className="apple-input w-full pl-8 pr-3 py-1.5 text-[12px]"
+              />
+              {globalSearchOpen && globalResults.length > 0 && (
+                <div
+                  className="absolute right-0 left-0 top-full mt-1.5 z-50 rounded-2xl max-h-72 overflow-y-auto py-1"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    border: '1px solid var(--border-strong)',
+                    boxShadow: 'var(--shadow-elevated)',
+                  }}
+                >
+                  {globalResults.map((n) => (
+                    <button
+                      key={n.id}
+                      onMouseDown={() => {
+                        setGlobalQuery('');
+                        setGlobalSearchOpen(false);
+                        handleFocusGraph({ mode: 'node', nodeId: n.id });
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-[var(--bg-hover)] flex items-center justify-between gap-2 text-[12px] cursor-pointer"
+                    >
+                      <span className="truncate font-medium">{n.name}</span>
+                      <span
+                        className="text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0"
+                        style={{
+                          backgroundColor: NODE_STYLE_META[n.type].softVar,
+                          color: NODE_STYLE_META[n.type].textVar,
+                        }}
+                      >
+                        {n.type}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={() => setCollectorModal('ad')}
+              className="apple-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" style={{ color: 'var(--green)' }} />
+              采集脚本
+            </button>
+
             <button
               onClick={() => downloadHtmlReport(adSnapshot, engine, audit)}
-              className="apple-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[12px]"
-              title="导出 AD 域 HTML 评估报告"
+              className="apple-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] shrink-0"
             >
               <Download className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-              <span className="hidden xl:inline">导出报告</span>
+              导出报告
             </button>
-          )}
 
-          <input
-            ref={hiddenFileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files?.length) handleFilesSelected(e.target.files);
-              e.target.value = '';
-            }}
-          />
-          <button
-            onClick={() => hiddenFileInputRef.current?.click()}
-            className="apple-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-            title="导入 AD 快照或主机取证 .zip（自动识别）"
-          >
-            <FileUp className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">导入证据</span>
-          </button>
-        </div>
-      </header>
+            <input
+              ref={adFileInputRef}
+              type="file"
+              accept=".json,.gz,.json.gz"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files?.length) handleEvidenceUpload(e.target.files, 'ad');
+                e.target.value = '';
+              }}
+            />
+            <button
+              onClick={() => adFileInputRef.current?.click()}
+              className="apple-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] shrink-0"
+            >
+              <FileUp className="w-3.5 h-3.5" />
+              更换快照
+            </button>
+          </header>
+        )}
 
-      {/* AD Secondary Navigation Ribbon */}
-      {module === 'ad' && adSnapshot && (
-        <div
-          className="px-4 lg:px-5 py-1.5 flex flex-wrap items-center gap-1 text-[12.5px] z-20"
-          style={{
-            backgroundColor: 'var(--bg-surface-alt)',
-            borderBottom: '1px solid var(--border)',
-          }}
-        >
-          {[
-            { id: 'dashboard', label: '态势总览', icon: LayoutDashboard },
-            { id: 'global', label: '全局纵览', icon: Compass },
-            { id: 'graph', label: '关系图谱', icon: Network },
-            {
-              id: 'risks',
-              label: '安全风险',
-              icon: ShieldAlert,
-              badge: adCritHigh > 0 ? adCritHigh : undefined,
-            },
-            { id: 'assets', label: '身份资产', icon: Database },
-            { id: 'diff', label: '快照对比 Diff', icon: GitCompareArrows },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = adView === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => {
-                  setAdView(item.id as AppView);
-                  setDrawerNodeId(null);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition cursor-pointer"
-                style={
-                  active
-                    ? {
-                        backgroundColor: 'var(--accent-soft)',
-                        color: 'var(--accent)',
-                        fontWeight: 600,
-                      }
-                    : {
-                        color: 'var(--text-secondary)',
-                      }
-                }
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{item.label}</span>
-                {item.badge !== undefined && (
-                  <span
-                    className="px-1.5 rounded-full text-[10.5px] font-mono font-semibold tabular-nums"
-                    style={{
-                      backgroundColor: 'var(--red-soft)',
-                      color: 'var(--red)',
-                    }}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
+        {/* Active Module Workspace */}
+        <main className="flex-1 min-h-0">
+          {/* MODULE 1 (DEFAULT): Deep Text & Command Analysis */}
+          {module === 'text' && <TextAnalyzerView onHuntIoc={openIocHunterWith} />}
 
-      {/* Main Module View */}
-      <main className="flex-1 min-h-0">
-        {/* MODULE 1: AD Domain Security */}
-        {module === 'ad' &&
-          (!adSnapshot || !engine || !audit ? (
-            <div className="p-8 max-w-xl mx-auto mt-10">
-              <div className="apple-card rounded-3xl p-10 text-center space-y-4">
-                <div
-                  className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center"
-                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                >
-                  <Network className="w-6 h-6" />
-                </div>
-                <h2
-                  className="text-[19px] font-semibold tracking-tight"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  尚未导入 AD 域快照
-                </h2>
-                <p
-                  className="text-[13px] leading-relaxed"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  点击右上角「导入证据」上传{' '}
-                  <code className="font-mono" style={{ color: 'var(--accent)' }}>
-                    ad_collect.py
-                  </code>{' '}
-                  导出的{' '}
-                  <code className="font-mono" style={{ color: 'var(--accent)' }}>
-                    .json.gz
-                  </code>
-                  ，或加载模拟企业域演练。
-                </p>
-                <div className="flex justify-center gap-2.5 pt-2">
-                  <button
-                    onClick={() => hiddenFileInputRef.current?.click()}
-                    className="apple-btn-secondary px-4 py-2 text-[13px]"
-                  >
-                    上传 AD 快照
-                  </button>
-                  <button
-                    onClick={handleLoadAdDemo}
-                    className="apple-btn-primary px-4 py-2 text-[13px]"
-                  >
-                    加载模拟 AD 域数据
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <>
-              {adView === 'dashboard' && (
-                <DashboardView
-                  snapshot={adSnapshot}
-                  engine={engine}
-                  audit={audit}
-                  onNavigate={setAdView}
-                  onFocusGraph={handleFocusGraph}
-                  onSelectFinding={handleSelectFinding}
-                  onSelectSeverityFilter={handleSelectSeverityFilter}
-                />
-              )}
-              {adView === 'global' && (
-                <GlobalExplorerView
-                  engine={engine}
-                  nodeRiskMap={audit.nodeRiskMap}
-                  theme={theme}
-                  onFocusGraph={handleFocusGraph}
-                />
-              )}
-              {adView === 'graph' && (
-                <GraphView
-                  engine={engine}
-                  nodeRiskMap={audit.nodeRiskMap}
-                  theme={theme}
-                  focusRequest={focusRequest}
-                  onFocusHandled={() => setFocusRequest(null)}
-                />
-              )}
-              {adView === 'risks' && (
-                <RisksView
-                  findings={audit.findings}
-                  engine={engine}
-                  initialFindingId={selectedFindingId}
-                  initialSeverity={riskSeverityFilter}
-                  onFocusGraph={handleFocusGraph}
-                  onInspectNode={(nid) => setDrawerNodeId(nid)}
-                  onPinFinding={handlePinAdFinding}
-                />
-              )}
-              {adView === 'assets' && (
-                <AssetsView
-                  nodes={adSnapshot.nodes}
-                  engine={engine}
-                  nodeRiskMap={audit.nodeRiskMap}
-                  collectedAt={adSnapshot.metadata.collectedAt}
-                  onInspectNode={(nid) => setDrawerNodeId(nid)}
-                  onFocusGraph={handleFocusGraph}
-                />
-              )}
-              {adView === 'diff' && (
-                <ADDiffView
-                  currentSnapshot={adSnapshot}
-                  baselineSnapshot={adBaseline}
-                  onSetBaseline={setAdBaseline}
-                  onUploadBaseline={handleUploadAdBaseline}
-                  onFocusGraph={handleFocusGraph}
-                  onPinToStoryboard={pinToStoryboard}
-                />
-              )}
-            </>
-          ))}
-
-        {/* MODULE 2: Host & Fleet Triage */}
-        {module === 'host' &&
-          (hosts.length === 0 ? (
-            <div className="p-8 max-w-xl mx-auto mt-10">
-              <div className="apple-card rounded-3xl p-10 text-center space-y-4">
-                <div
-                  className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center"
-                  style={{ backgroundColor: 'var(--green-soft)', color: 'var(--green)' }}
-                >
-                  <Server className="w-6 h-6" />
-                </div>
-                <h2
-                  className="text-[19px] font-semibold tracking-tight"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  尚未导入主机应急取证包
-                </h2>
-                <p
-                  className="text-[13px] leading-relaxed"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  在 Linux / macOS / Windows 目标机上运行单文件采集脚本生成{' '}
-                  <code className="font-mono" style={{ color: 'var(--green)' }}>
-                    triage_*.zip
-                  </code>
-                  ，支持一次拖入多台主机自动做稀有度对比 (Stacking)。
-                </p>
-                <div className="flex justify-center gap-2.5 pt-2">
-                  <button
-                    onClick={() => hiddenFileInputRef.current?.click()}
-                    className="apple-btn-secondary px-4 py-2 text-[13px]"
-                  >
-                    上传主机 .zip 包
-                  </button>
-                  <button
-                    onClick={handleLoadHostDemo}
-                    className="apple-btn-primary px-4 py-2 text-[13px]"
-                  >
-                    加载 3 台主机入侵演练包
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <HostTriageView
-              hosts={hosts}
-              theme={theme}
-              onAddHostFiles={handleFilesSelected}
-              onRemoveHost={(hid) => setHosts((prev) => prev.filter((h) => h.id !== hid))}
-              onPinToStoryboard={pinToStoryboard}
-              onOpenDecoder={openDecoderWith}
+          {/* MODULE 2: Deep Universal File Analysis */}
+          {module === 'file' && (
+            <FileAnalyzerView
+              artifacts={artifacts}
+              activeId={activeArtifactId}
+              onSelectArtifact={setActiveArtifactId}
+              onAddArtifacts={(items) => {
+                setArtifacts((prev) => [...items, ...prev]);
+                if (items[0]) setActiveArtifactId(items[0].id);
+              }}
+              onRemoveArtifact={(id) => {
+                setArtifacts((prev) => {
+                  const next = prev.filter((a) => a.id !== id);
+                  if (activeArtifactId === id) setActiveArtifactId(next[0]?.id || null);
+                  return next;
+                });
+              }}
               onHuntIoc={openIocHunterWith}
             />
-          ))}
+          )}
 
-        {/* MODULE 3: Universal Binary, File & Payload Static Analyzer */}
-        {module === 'artifact' && (
-          <ArtifactAnalyzerView
-            artifacts={artifacts}
-            activeId={activeArtifactId}
-            onSelectArtifact={setActiveArtifactId}
-            onAddArtifacts={(items) => {
-              setArtifacts((prev) => [...items, ...prev]);
-              if (items[0]) setActiveArtifactId(items[0].id);
-            }}
-            onRemoveArtifact={(id) => {
-              setArtifacts((prev) => {
-                const next = prev.filter((a) => a.id !== id);
-                if (activeArtifactId === id) {
-                  setActiveArtifactId(next[0]?.id || null);
-                }
-                return next;
-              });
-            }}
-            onHuntIoc={openIocHunterWith}
-            onPinToStoryboard={pinToStoryboard}
-          />
-        )}
+          {/* MODULE 3: Host & Multi-Host Triage */}
+          {module === 'host' &&
+            (hosts.length === 0 ? (
+              <CollectorGuidePanel
+                mode="host"
+                onUploadFiles={(files) => handleEvidenceUpload(files, 'host')}
+                onLoadDemo={handleLoadHostDemo}
+              />
+            ) : (
+              <HostTriageView
+                hosts={hosts}
+                theme={theme}
+                onAddHostFiles={(files) => handleEvidenceUpload(files, 'host')}
+                onRemoveHost={(hid) => setHosts((prev) => prev.filter((h) => h.id !== hid))}
+                onOpenCollectorGuide={() => setCollectorModal('host')}
+                onOpenDecoder={openDecoderWith}
+                onHuntIoc={openIocHunterWith}
+              />
+            ))}
 
-        {/* MODULE 4: Cross-Module Investigation Storyboard */}
-        {module === 'storyboard' && (
-          <StoryboardView
-            items={storyboard}
-            onUpdateItem={(id, patch) =>
-              setStoryboard((prev) =>
-                prev.map((it) => (it.id === id ? { ...it, ...patch } : it)),
-              )
-            }
-            onRemoveItem={(id) => setStoryboard((prev) => prev.filter((it) => it.id !== id))}
-            onMoveItem={(id, dir) =>
-              setStoryboard((prev) => {
-                const idx = prev.findIndex((x) => x.id === id);
-                if (idx < 0) return prev;
-                const target = idx + dir;
-                if (target < 0 || target >= prev.length) return prev;
-                const copy = [...prev];
-                const [moved] = copy.splice(idx, 1);
-                copy.splice(target, 0, moved);
-                return copy;
-              })
-            }
-            onAddManual={(it) => pinToStoryboard(it)}
-            onAutoPopulateDemo={
-              adSnapshot || hosts.length > 0 ? handleAutoPopulateStoryboard : undefined
-            }
-          />
-        )}
-      </main>
+          {/* MODULE 4: AD Domain Security */}
+          {module === 'ad' &&
+            (!adSnapshot || !engine || !audit ? (
+              <CollectorGuidePanel
+                mode="ad"
+                onUploadFiles={(files) => handleEvidenceUpload(files, 'ad')}
+                onLoadDemo={handleLoadAdDemo}
+              />
+            ) : (
+              <>
+                {adView === 'dashboard' && (
+                  <DashboardView
+                    snapshot={adSnapshot}
+                    engine={engine}
+                    audit={audit}
+                    onNavigate={setAdView}
+                    onFocusGraph={handleFocusGraph}
+                    onSelectFinding={handleSelectFinding}
+                    onSelectSeverityFilter={handleSelectSeverityFilter}
+                  />
+                )}
+                {adView === 'global' && (
+                  <GlobalExplorerView
+                    engine={engine}
+                    nodeRiskMap={audit.nodeRiskMap}
+                    theme={theme}
+                    onFocusGraph={handleFocusGraph}
+                  />
+                )}
+                {adView === 'graph' && (
+                  <GraphView
+                    engine={engine}
+                    nodeRiskMap={audit.nodeRiskMap}
+                    theme={theme}
+                    focusRequest={focusRequest}
+                    onFocusHandled={() => setFocusRequest(null)}
+                  />
+                )}
+                {adView === 'risks' && (
+                  <RisksView
+                    findings={audit.findings}
+                    engine={engine}
+                    initialFindingId={selectedFindingId}
+                    initialSeverity={riskSeverityFilter}
+                    onFocusGraph={handleFocusGraph}
+                    onInspectNode={(nid) => setDrawerNodeId(nid)}
+                  />
+                )}
+                {adView === 'assets' && (
+                  <AssetsView
+                    nodes={adSnapshot.nodes}
+                    engine={engine}
+                    nodeRiskMap={audit.nodeRiskMap}
+                    collectedAt={adSnapshot.metadata.collectedAt}
+                    onInspectNode={(nid) => setDrawerNodeId(nid)}
+                    onFocusGraph={handleFocusGraph}
+                  />
+                )}
+                {adView === 'diff' && (
+                  <ADDiffView
+                    currentSnapshot={adSnapshot}
+                    baselineSnapshot={adBaseline}
+                    onSetBaseline={setAdBaseline}
+                    onUploadBaseline={handleUploadAdBaseline}
+                    onFocusGraph={handleFocusGraph}
+                  />
+                )}
+              </>
+            ))}
+        </main>
+      </div>
+
+      {/* On-Demand Collector Script Download Sheet (when data is already loaded) */}
+      {collectorModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-[4px]"
+          style={{ backgroundColor: 'rgba(0, 0, 0, 0.3)' }}
+          onClick={() => setCollectorModal(null)}
+        >
+          <div className="w-full max-w-3xl" onClick={(e) => e.stopPropagation()}>
+            <CollectorGuidePanel
+              mode={collectorModal}
+              compact
+              onClose={() => setCollectorModal(null)}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Global Slide-over Inspector for AD Risks / Assets */}
       {module === 'ad' &&
@@ -998,7 +800,7 @@ export function App() {
           />
         )}
 
-      {/* Global Offline IR Quick Tools Drawer */}
+      {/* Global Offline Quick Tools & Cross-Evidence IOC Hunter Drawer */}
       <IRToolboxDrawer
         open={toolboxOpen}
         initialTab={toolboxTab}
@@ -1006,6 +808,15 @@ export function App() {
         adSnapshot={adSnapshot}
         hosts={hosts}
         onClose={() => setToolboxOpen(false)}
+      />
+
+      <LoadingProgressOverlay
+        visible={Boolean(uploadProgress)}
+        title="正在本地读取与解析证据包"
+        fileName={uploadProgress?.fileName}
+        fileSize={uploadProgress?.fileSize}
+        stage={uploadProgress?.stage || '处理中...'}
+        percent={uploadProgress?.percent}
       />
 
       {/* Apple Floating Toast Feedback */}
