@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Building2,
+  Compass,
   FileCode2,
   KeyRound,
   Link2,
@@ -136,13 +137,22 @@ export function DashboardView({
                   采集模式：{snapshot.metadata.collectionMode === 'mock' ? '模拟演练数据' : '只读 LDAPS'}
                 </p>
               </div>
-              <button
-                onClick={() => onFocusGraph({ mode: 'preset', presetId: 'tier0_paths' })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-xs font-semibold transition cursor-pointer"
-              >
-                <Network className="w-4 h-4" />
-                打开关系图谱分析
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => onNavigate('global')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer"
+                >
+                  <Compass className="w-4 h-4 text-emerald-400" />
+                  全局纵览
+                </button>
+                <button
+                  onClick={() => onFocusGraph({ mode: 'preset', presetId: 'tier0_paths' })}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-xs font-semibold transition cursor-pointer"
+                >
+                  <Network className="w-4 h-4" />
+                  关系图谱分析
+                </button>
+              </div>
             </div>
 
             {/* Severity clickable cards */}

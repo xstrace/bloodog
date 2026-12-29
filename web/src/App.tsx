@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Compass,
   Database,
   Download,
   FileUp,
@@ -21,6 +22,7 @@ import { downloadHtmlReport } from './engine/reportExport';
 import demoSnapshotRaw from './engine/demoSnapshot.json';
 import { UploadLanding } from './components/UploadLanding';
 import { DashboardView } from './components/DashboardView';
+import { GlobalExplorerView } from './components/GlobalExplorerView';
 import { GraphView } from './components/GraphView';
 import { RisksView } from './components/RisksView';
 import { AssetsView } from './components/AssetsView';
@@ -164,6 +166,7 @@ export function App() {
         <nav className="flex items-center gap-1 ml-1">
           {[
             { id: 'dashboard', label: '态势总览', icon: LayoutDashboard },
+            { id: 'global', label: '全局纵览', icon: Compass },
             { id: 'graph', label: '关系图谱', icon: Network },
             {
               id: 'risks',
@@ -296,6 +299,14 @@ export function App() {
           />
         )}
 
+        {view === 'global' && (
+          <GlobalExplorerView
+            engine={engine}
+            nodeRiskMap={audit.nodeRiskMap}
+            onFocusGraph={handleFocusGraph}
+          />
+        )}
+
         {view === 'graph' && (
           <GraphView
             engine={engine}
@@ -329,7 +340,7 @@ export function App() {
       </main>
 
       {/* Global Slide-over Inspector Drawer for Risks/Assets views */}
-      {drawerNodeId && view !== 'graph' && (
+      {drawerNodeId && view !== 'graph' && view !== 'global' && (
         <NodeInspector
           engine={engine}
           nodeRiskMap={audit.nodeRiskMap}
