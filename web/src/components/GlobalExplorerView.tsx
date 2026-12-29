@@ -1364,7 +1364,7 @@ export function GlobalExplorerView({
   const entityFilterOrder: NodeType[] = ['OU', 'GPO', 'Trust', 'Group', 'Computer', 'User'];
 
   return (
-    <div className="h-[calc(100vh-57px)] flex flex-col overflow-hidden">
+    <div className="h-[calc(100vh-102px)] flex flex-col overflow-hidden">
       {/* Top Global Control Bar */}
       <div className="px-4 py-2.5 bg-[#0b1120] border-b border-slate-800/90 flex flex-wrap items-center gap-2 z-20 text-xs">
         <button

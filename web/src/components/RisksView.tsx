@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Network,
+  Pin,
   Search,
   ShieldAlert,
   Wrench,
@@ -28,6 +29,7 @@ interface RisksViewProps {
   initialSeverity: RiskSeverity | 'all';
   onFocusGraph: (req: GraphFocusRequest) => void;
   onInspectNode: (nodeId: string) => void;
+  onPinFinding?: (finding: RiskFinding) => void;
 }
 
 export function RisksView({
@@ -37,6 +39,7 @@ export function RisksView({
   initialSeverity,
   onFocusGraph,
   onInspectNode,
+  onPinFinding,
 }: RisksViewProps) {
   const [severityFilter, setSeverityFilter] = useState<RiskSeverity | 'all'>(initialSeverity);
   const [categoryFilter, setCategoryFilter] = useState<RiskCategory | 'all'>('all');
@@ -72,7 +75,7 @@ export function RisksView({
     filtered.find((f) => f.id === selectedId) || filtered[0] || null;
 
   return (
-    <div className="h-[calc(100vh-57px)] flex flex-col overflow-hidden">
+    <div className="h-[calc(100vh-102px)] flex flex-col overflow-hidden">
       {/* Filter Toolbar */}
       <div className="px-6 py-3.5 border-b border-slate-800/80 bg-[#0b1120] flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -196,21 +199,32 @@ export function RisksView({
                     </h2>
                   </div>
 
-                  <button
-                    onClick={() =>
-                      onFocusGraph({
-                        mode: 'finding',
-                        findingId: activeFinding.id,
-                        nodeIds: activeFinding.affectedNodeIds,
-                        edgeIds: activeFinding.highlightEdgeIds,
-                        label: `${activeFinding.ruleId}: ${activeFinding.title}`,
-                      })
-                    }
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs transition shadow-lg shadow-cyan-500/20 cursor-pointer"
-                  >
-                    <Network className="w-4 h-4" />
-                    在关系图谱中查看全部关联
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onPinFinding && (
+                      <button
+                        onClick={() => onPinFinding(activeFinding)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 font-medium text-xs transition cursor-pointer"
+                      >
+                        <Pin className="w-3.5 h-3.5" />
+                        钉到案情线
+                      </button>
+                    )}
+                    <button
+                      onClick={() =>
+                        onFocusGraph({
+                          mode: 'finding',
+                          findingId: activeFinding.id,
+                          nodeIds: activeFinding.affectedNodeIds,
+                          edgeIds: activeFinding.highlightEdgeIds,
+                          label: `${activeFinding.ruleId}: ${activeFinding.title}`,
+                        })
+                      }
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs transition shadow-lg shadow-cyan-500/20 cursor-pointer"
+                    >
+                      <Network className="w-4 h-4" />
+                      在关系图谱中查看全部关联
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">

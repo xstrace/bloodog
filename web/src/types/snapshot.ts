@@ -140,4 +140,4 @@ export interface GraphFocusRequest {
   label?: string;
 }
 
-export type AppView = 'dashboard' | 'global' | 'graph' | 'risks' | 'assets';
+export type AppView = 'dashboard' | 'global' | 'graph' | 'risks' | 'assets' | 'diff';

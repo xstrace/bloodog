@@ -1,93 +1,61 @@
-# BloodDog — 轻量级 AD 域身份资产可视化安全分析工具
+# BloodDog IR — 轻量级离线应急响应与 AD 安全可视化工作台
 
-BloodDog 是一款**无后端、零数据库、严格只读**的轻量级 Active Directory 身份资产梳理与安全风险分析工具：
+BloodDog IR 是一款**零后端、零数据库、单文件离线即用**的应急响应与安全分析工具集：
 
-1. **跨平台 Python 只读采集器 (`collector/`)**：输入普通域账号密码，以只读分页方式通过 LDAPS/LDAP 从域控拉取目录资产与权限配置，导出压缩快照 `.json.gz`。
-2. **纯浏览器可视化分析平台 (`web/`)**：上传本地快照文件，全量解析、图谱路径追踪、18 项安全风险检测和 HTML 报告导出均在浏览器内存中完成，无需部署 Neo4j。
-
----
-
-## 一、快速启动浏览器分析端
-
-### 方式 A：直接双击根目录的 `bloodog.html`（推荐，零环境依赖）
-
-仓库根目录已直接附带编译好的单文件前端 **[`bloodog.html`](./bloodog.html)**（已内联全部 JS/CSS，并适配 `file://` 协议，兼容 macOS Safari / Chrome / Edge / Firefox）：
-
-- **直接双击 `bloodog.html`** 即可在浏览器打开使用，无需安装 Node.js 或启动本地服务器。
-- 注意：**不要**直接打开 `web/index.html`（那是 Vite 开发源码入口，直接双击会白屏）。
-
-如需修改源码后重新编译更新 `bloodog.html`：
-
-```bash
-cd web
-npm install
-npm run build
-cp dist/index.html ../bloodog.html
-```
-
-### 方式 B：开发调试模式
-
-```bash
-cd web
-npm install
-npm run dev
-```
-
-打开页面后：
-- 可直接拖入采集器导出的 `.json.gz` / `.json` 文件；
-- 也可点击页面右上角 **「立即体验模拟企业域快照」** 直接体验完整仪表盘、风险审计、交互式关系图谱与路径追踪功能。
+1. **单文件、零门槛只读采集器库 (`collectors/`)**：每个目标平台只需拷贝**单个文件**发给现场运维运行，无需配置复杂环境：
+   - `collectors/triage_linux.sh` — Linux 零依赖纯 Bash 采集器 → 输出 `triage_<host>_<ts>.zip`
+   - `collectors/triage_windows.ps1` — Windows 原生 PowerShell 采集器 → 输出 `triage_<host>_<ts>.zip`
+   - `collectors/triage_macos.sh` — macOS 零依赖纯 Bash 采集器 → 输出 `triage_<host>_<ts>.zip`
+   - `collectors/ad_collect.py` — 跨平台单文件 Python AD 域只读采集器（无参数直接启动交互向导，严格 `read_only=True` + 分页限流）
+2. **单文件浏览器分析工作台 (`bloodog.html`)**：在 Mac / Windows / Linux 上**直接双击打开**（支持 `file://`，无需 Node.js），支持同时拖入多种证据文件自动识别并展开分析。
 
 ---
 
-## 二、使用 Python 采集器抓取真实 AD 快照
+## 一、快速上手
 
-### 1. 安装依赖（跨平台 Linux / macOS / Windows）
+### 1. 打开分析台（零依赖）
+直接双击仓库根目录编译好的 **[`bloodog.html`](./bloodog.html)**（兼容 Safari / Chrome / Edge / Firefox）：
+- 拖入任意 `.zip`（主机取证包，支持一次多选多台主机）或 `.json.gz`（AD 域快照），系统自动识别；
+- 或直接点击 **「全场景联合演练 (AD + 3台主机)」** 一键体验完整功能。
+
+> 注意：不要直接双击 `web/index.html`（那是 Vite 开发源码模板）。修改前端源码后重新生成 `bloodog.html`：
+> ```bash
+> cd web && npm install && npm run build && cp dist/index.html ../bloodog.html
+> ```
+
+### 2. 单文件采集脚本用法（发给运维直接跑）
 
 ```bash
-pip install -r collector/requirements.txt
+# Linux 应急取证（零依赖，无需 Python/jq，自动打包 .zip）
+sudo bash collectors/triage_linux.sh
+
+# macOS 应急取证（零依赖，自动打包 .zip）
+sudo bash collectors/triage_macos.sh
+
+# Windows 应急取证（原生 PowerShell 5.1/7，含最近 7 天高危安全/PowerShell 事件）
+powershell -ExecutionPolicy Bypass -File collectors\triage_windows.ps1
+
+# AD 域只读采集（单文件，需 pip install ldap3；无参数运行直接进入交互向导）
+python3 collectors/ad_collect.py
 ```
-
-### 2. 采集命令示例
-
-```bash
-# 推荐：使用 LDAPS (636)，省略 -p 改为交互式隐藏输入密码
-python3 collector/bloodog_collect.py \
-  -d corp.local \
-  --dc 10.0.0.10 \
-  -u audit_user \
-  -o corp_snapshot.json.gz
-
-# 若测试域仅开放明文 LDAP (389)
-python3 collector/bloodog_collect.py \
-  -d corp.local \
-  --dc 10.0.0.10 \
-  -u "CORP\audit_user" \
-  --plaintext \
-  -o corp_snapshot.json.gz
-
-# 离线生成逼真的模拟企业域快照（不连域控，适合测试与演示）
-python3 collector/bloodog_collect.py --mock -o demo_snapshot.json.gz
-```
-
-### 3. 域控安全与稳定性保障（为什么不会把 AD 搞坏）
-
-- **代码级强制只读**：`ldap3.Connection(..., read_only=True)`，库底层直接拒绝任何写入、修改或删除请求。
-- **不扫描内网终端**：仅连接指定的单台域控（LDAP/LDAPS），不向任何办公机/服务器发起 SMB/RPC 探测。
-- **低负载分页与限流**：默认每页仅拉取 `500` 条（`--page-size` 可调），页间默认间隔 `50ms`（`--delay` 可调），带严格超时与对象数量上限（`--max-objects`）。
-- **普通只读域账号即可**：自动附带 `LDAP_SERVER_SD_FLAGS_OID (0x07)` 仅请求 Owner/Group/DACL，无需 Domain Admin 权限；自动处理超 1500 成员大群组的 Range Retrieval 分片读取。
 
 ---
 
-## 三、核心分析功能
+## 二、核心分析模块（Phase 1 已交付）
 
-- **态势总览 (Dashboard)**：域安全评分与评级、资产全景统计、风险维度分布、Tier-0 暴露面雷达与最短提权链路速览。
-- **全局纵览 (Global Explorer)**：
-  - 将域内所有实体（Domain / OU / GPO / Trust / Group / Computer / User）统一呈现在**分区容器卡片拓扑**、**双翼脑图**或**放射星图**中；
-  - 支持「组织架构视角 (OU)」与「安全组视角 (Group)」一键切换，并联动左侧**全域资产大纲树**；
-  - 大容器自动按类型截断收敛为可点击展开的 **`+N` 折叠气泡**（优先保留 Tier-0 与高危对象），支持双击容器分组折叠/展开、按实体类型过滤以及**跨容器叠加高危 ACL/委派红线**。
-- **关系图谱分析 (Graph Explorer)**：
-  - 五大预设安全视角（Tier-0 提权路径 / 高危 ACL 拓扑 / Kerberos 委派 / GPO 与 OU 链 / 核心资产与信任），内置**智能二维分块排版**与大扇出自动同心圆展开；
-  - 高危 ACL 拓扑内置**降噪筛选栏**（仅核心提权 / 仅指向 Tier-0 / 去继承 / 隐藏 Owns / 按授权主体聚焦 / Top N 展示上限）；
-  - **A → B 最短路径追踪**、按需展开入向/出向控制关系、5 种布局切换及高清 PNG 导出。
-- **安全风险审计 (Risks)**：内置 18 项 AD 安全规则（提权链路、DCSync、Tier-0 GPO 越权、无约束/约束/RBCD 委派、Kerberoasting、AS-REP、KRBTGT 超龄、LAPS 过度授权、信任缺少 SID Filtering、EOL 系统、僵尸账号等），一键联动图谱定位。
-- **身份资产明细 (Assets)**：多维度筛选、标签快查、排序与 CSV 导出，以及一键生成离线 **HTML 安全评估报告**。
+1. **AD 域安全分析**
+   - 态势总览、**全局纵览（分区容器卡片 + 智能收敛 `+N` 气泡）**、关系图谱（智能二维分块排版 + ACL 降噪筛选 + A→B 路径追踪）、18 项安全规则审计、资产明细；
+   - **AD 双快照基线对比 (Snapshot Diff)**：上传历史基线与当前快照比对，高亮新增高危 ACL、委派/预认证退化与特权组成员变动。
+2. **主机与多机应急取证 (Host & Fleet Triage)**
+   - **风险研判总览**：内置 17 项跨平台应急规则（Web 拉起 Shell、内存驻留已删进程、混淆 PowerShell、C2 外联、横向移动、`/etc/ld.so.preload`、WMI 订阅、UID=0 影子后门、SSH/RDP 爆破、清除审计日志 `1102` 等）；
+   - **交互式进程树**：父子层级折叠、可疑链过滤、一键解码编码 PowerShell；
+   - **进程 ↔ 端口 ↔ 远端 IP 通信拓扑图**：区分公网外联与内网横向，点击 IP 一键跨全证据反查；
+   - **持久化与账号体检**：Cron / Systemd / 计划任务 / 服务 / Registry Run / WMI / Launchd / SSH Keys / 特权账号 / 临时目录可疑文件；
+   - **统一攻击时间线**：将进程启动、登录、命令历史、持久化变更、文件落地与安全事件按时间正序还原；
+   - **多机稀有度对比 (Fleet Stacking)**：一次拖入多台主机 `.zip`，自动折叠共性正常基线，把只在单台机器出现的异常进程、持久化、外联与账号置顶标红。
+3. **跨模块案情故事板 (Investigation Storyboard)**
+   - 在 AD 风险、基线 Diff、主机告警、进程树、持久化、时间线的任意线索旁点 **「📌 钉到案情线」**，标注 MITRE 战术阶段与调查批注，自动生成可视化杀伤链，一键导出交付级 **HTML / Markdown 复盘报告**。
+4. **离线应急随身工具箱 (IR Quick Tools)**
+   - **智能载荷解码器**（自动识别 PowerShell `-enc` UTF-16LE、Base64、Gzip+Base64、URL、Hex、`\uXXXX`）；
+   - **IOC 批量提取与跨证据全局反查**（自动还原 `hxxp` / `[.]`，区分公网/内网 IP，一键跨 AD 快照与全部主机反查命中线索）；
+   - **离线速查手册**（Windows 高频 Event ID + 域渗透重点监控端口）。
