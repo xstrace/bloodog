@@ -82,62 +82,94 @@ export function IRToolboxDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-[2px]">
-      <div className="w-full max-w-[540px] h-full bg-[#0b1120] border-l border-slate-700/80 shadow-2xl flex flex-col overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex justify-end backdrop-blur-[4px]"
+      style={{ backgroundColor: 'rgba(0, 0, 0, 0.25)' }}
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-[540px] h-full flex flex-col overflow-hidden"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderLeft: '1px solid var(--border-strong)',
+          boxShadow: 'var(--shadow-elevated)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between bg-[#0e1628]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-cyan-300">
+        <div
+          className="px-5 py-4 flex items-center justify-between"
+          style={{
+            backgroundColor: 'var(--bg-surface-alt)',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent)',
+              }}
+            >
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white">离线应急随身工具箱</h3>
-              <p className="text-[11px] text-slate-400">
+              <h3 className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                离线应急随身工具箱
+              </h3>
+              <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
                 载荷解码 · IOC 跨证据反查 · 关键 Event ID / 端口速查
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+            style={{ color: 'var(--text-secondary)' }}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="px-5 pt-3 pb-2 border-b border-slate-800/80 flex gap-1.5 bg-[#0b1120]">
-          {[
-            { id: 'decoder', label: '智能载荷解码', icon: Code2 },
-            { id: 'ioc', label: 'IOC 提取与反查', icon: Radar },
-            { id: 'cheatsheet', label: '离线速查手册', icon: BookOpen },
-          ].map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id as ToolboxTab)}
-                className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-medium transition cursor-pointer border ${
-                  active
-                    ? 'bg-cyan-500/15 text-cyan-200 border-cyan-500/40'
-                    : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {t.label}
-              </button>
-            );
-          })}
+        {/* Apple Segmented Tabs */}
+        <div
+          className="px-5 py-3"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <div className="apple-segmented w-full">
+            {[
+              { id: 'decoder', label: '智能载荷解码', icon: Code2 },
+              { id: 'ioc', label: 'IOC 提取与反查', icon: Radar },
+              { id: 'cheatsheet', label: '离线速查手册', icon: BookOpen },
+            ].map((t) => {
+              const Icon = t.icon;
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setTab(t.id as ToolboxTab)}
+                  data-active={active}
+                  className="apple-segmented-item flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-[12px]"
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-[12.5px]">
           {tab === 'decoder' && (
             <>
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-slate-300 font-semibold">
+                  <label className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                     粘贴混淆命令 / Base64 / PowerShell -enc / Hex / URL
                   </label>
                   <button
@@ -146,7 +178,8 @@ export function IRToolboxDrawer({
                         'powershell.exe -NoP -W Hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAIABOAGUAdAAuAFcAZQBiAEMAbABpAGUAbgB0ACkALgBEAG8AdwBuAGwAbwBhAGQAUwB0AHIAaQBuAGcAKAAnAGgAdAB0AHAAOgAvAC8AMQA5ADgALgA1ADEALgAxADAAMAAuADIAMwA6ADgAMAA4ADAALwB1AHAAZABhAHQAZQAuAHAAcwAxACcAKQA=',
                       )
                     }
-                    className="text-[11px] text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                    className="text-[12px] font-medium hover:underline cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
                   >
                     填入示例
                   </button>
@@ -156,12 +189,18 @@ export function IRToolboxDrawer({
                   value={decodeInput}
                   onChange={(e) => setDecodeInput(e.target.value)}
                   placeholder="直接粘贴整条 powershell.exe -enc ... 命令或编码字符串，将自动识别 UTF-16LE / UTF-8 / Gzip+Base64 / URL / Hex..."
-                  className="w-full p-3 rounded-xl bg-slate-900 border border-slate-700/80 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                  className="apple-input w-full p-3 font-mono text-[12px]"
                 />
               </div>
 
               {decodedResults.length === 0 ? (
-                <div className="p-6 rounded-xl bg-slate-900/60 border border-slate-800 text-center text-slate-500">
+                <div
+                  className="p-6 rounded-2xl text-center text-[12.5px]"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    color: 'var(--text-tertiary)',
+                  }}
+                >
                   {decodeInput.trim()
                     ? '未识别到常见可解码载荷（支持 PowerShell -enc、Base64、Gzip+Base64、URL、Hex、\\uXXXX）。'
                     : '输入混淆载荷后自动实时解码。'}
@@ -174,30 +213,43 @@ export function IRToolboxDrawer({
                     return (
                       <div
                         key={idx}
-                        className="rounded-xl bg-emerald-950/20 border border-emerald-500/35 p-4 space-y-2.5"
+                        className="rounded-2xl p-4 space-y-2.5"
+                        style={{
+                          backgroundColor: 'var(--green-soft)',
+                          border: '1px solid var(--green-border)',
+                        }}
                       >
                         <div className="flex items-center justify-between">
-                          <span className="font-semibold text-emerald-300">
+                          <span className="font-semibold" style={{ color: 'var(--green)' }}>
                             {res.method}
                           </span>
                           <button
                             onClick={() => copy(`dec_${idx}`, res.output)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                            className="apple-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11.5px]"
                           >
                             {copiedId === `dec_${idx}` ? (
-                              <Check className="w-3 h-3 text-emerald-400" />
+                              <Check className="w-3 h-3" style={{ color: 'var(--green)' }} />
                             ) : (
                               <Copy className="w-3 h-3" />
                             )}
                             复制结果
                           </button>
                         </div>
-                        <pre className="p-3 rounded-lg bg-[#070b13] border border-slate-800 font-mono text-xs text-cyan-200 whitespace-pre-wrap break-all">
+                        <pre
+                          className="p-3 rounded-xl font-mono text-[12px] whitespace-pre-wrap break-all"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            color: 'var(--text-primary)',
+                            border: '1px solid var(--border)',
+                          }}
+                        >
                           {res.output}
                         </pre>
                         {flatIps.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            <span className="text-[11px] text-slate-400">发现 IP：</span>
+                            <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                              发现 IP：
+                            </span>
                             {flatIps.map((ip) => (
                               <button
                                 key={ip}
@@ -205,7 +257,11 @@ export function IRToolboxDrawer({
                                   setHuntQuery(ip);
                                   setTab('ioc');
                                 }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-mono text-[11px] hover:bg-rose-500/25 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono text-[11px] font-semibold cursor-pointer"
+                                style={{
+                                  backgroundColor: 'var(--red-soft)',
+                                  color: 'var(--red)',
+                                }}
                               >
                                 <Crosshair className="w-3 h-3" />
                                 跨证据反查 {ip}
@@ -223,55 +279,85 @@ export function IRToolboxDrawer({
 
           {tab === 'ioc' && (
             <>
-              {/* Cross-Evidence Instant Hunter */}
-              <div className="rounded-xl bg-slate-900/80 border border-cyan-500/30 p-4 space-y-3">
+              <div
+                className="rounded-2xl p-4 space-y-3"
+                style={{
+                  backgroundColor: 'var(--bg-surface-alt)',
+                  border: '1px solid var(--accent-border)',
+                }}
+              >
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-cyan-300 flex items-center gap-1.5">
+                  <span
+                    className="font-semibold flex items-center gap-1.5"
+                    style={{ color: 'var(--accent)' }}
+                  >
                     <Crosshair className="w-4 h-4" />
                     跨全部已导入证据全局反查
                   </span>
-                  <span className="text-[11px] text-slate-400">
-                    覆盖：{adSnapshot ? `1 个 AD 域` : '无 AD'} · {hosts.length} 台主机
+                  <span className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                    {adSnapshot ? `1 个 AD 域` : '无 AD'} · {hosts.length} 台主机
                   </span>
                 </div>
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search
+                    className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  />
                   <input
                     type="text"
                     value={huntQuery}
                     onChange={(e) => setHuntQuery(e.target.value)}
-                    placeholder="输入 IP / 账号 / 进程名 / 文件名 / 域名 (如 198.51.100.23 或 svc_jenkins_cd)..."
-                    className="w-full pl-8 pr-3 py-2 rounded-lg bg-[#070b13] border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                    placeholder="输入 IP / 账号 / 进程名 / 文件名 / 域名 (如 198.51.100.23)..."
+                    className="apple-input w-full pl-8 pr-3 py-2 text-[12.5px]"
                   />
                 </div>
                 {huntQuery.trim() && (
                   <div className="space-y-2 max-h-60 overflow-y-auto">
-                    <div className="text-[11px] text-slate-400">
-                      共命中 <strong className="text-cyan-300">{huntHits.length}</strong> 条跨源线索
+                    <div className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+                      共命中 <strong style={{ color: 'var(--accent)' }}>{huntHits.length}</strong> 条跨源线索
                     </div>
                     {huntHits.length === 0 ? (
-                      <div className="text-slate-500 py-2">当前已导入的 AD 快照与主机取证包中未命中该 IOC。</div>
+                      <div className="py-2" style={{ color: 'var(--text-tertiary)' }}>
+                        当前已导入的 AD 快照与主机取证包中未命中该 IOC。
+                      </div>
                     ) : (
                       huntHits.map((hit, i) => (
                         <div
                           key={i}
-                          className="p-2.5 rounded-lg bg-[#090e1a] border border-slate-800 space-y-1"
+                          className="p-3 rounded-xl space-y-1"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            border: '1px solid var(--border)',
+                          }}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                              className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                              style={
                                 hit.module === 'AD'
-                                  ? 'bg-purple-500/20 text-purple-300'
-                                  : 'bg-cyan-500/20 text-cyan-300'
-                              }`}
+                                  ? {
+                                      backgroundColor: 'var(--purple-soft)',
+                                      color: 'var(--purple)',
+                                    }
+                                  : {
+                                      backgroundColor: 'var(--accent-soft)',
+                                      color: 'var(--accent)',
+                                    }
+                              }
                             >
                               {hit.source}
                             </span>
-                            <span className="text-[11px] text-slate-400 truncate">
+                            <span
+                              className="text-[11px] truncate"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
                               {hit.location}
                             </span>
                           </div>
-                          <div className="font-mono text-[11px] text-slate-200 break-all">
+                          <div
+                            className="font-mono text-[11.5px] break-all"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
                             {hit.snippet}
                           </div>
                         </div>
@@ -281,9 +367,8 @@ export function IRToolboxDrawer({
                 )}
               </div>
 
-              {/* Bulk IOC Extractor */}
               <div className="space-y-2">
-                <label className="text-slate-300 font-semibold block">
+                <label className="font-semibold block" style={{ color: 'var(--text-primary)' }}>
                   批量文本 IOC 自动提取（支持自动还原 hxxp / [.] 脱敏）
                 </label>
                 <textarea
@@ -291,29 +376,33 @@ export function IRToolboxDrawer({
                   value={iocInput}
                   onChange={(e) => setIocInput(e.target.value)}
                   placeholder="粘贴任意杂乱告警、邮件、日志或威胁情报，自动提取去重公网 IP / 内网 IP / URL / 域名 / Hash..."
-                  className="w-full p-3 rounded-xl bg-slate-900 border border-slate-700/80 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                  className="apple-input w-full p-3 font-mono text-[12px]"
                 />
               </div>
 
               {iocInput.trim() && (
                 <div className="space-y-3">
                   {[
-                    { title: '公网 IP', list: extracted.publicIps, cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35' },
-                    { title: '内网 IP', list: extracted.privateIps, cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
-                    { title: 'URL', list: extracted.urls, cls: 'bg-orange-500/15 text-orange-300 border-orange-500/35' },
-                    { title: '域名', list: extracted.domains, cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' },
-                    { title: '文件哈希 (MD5/SHA1/SHA256)', list: extracted.hashes, cls: 'bg-purple-500/15 text-purple-300 border-purple-500/35' },
+                    { title: '公网 IP', list: extracted.publicIps, bg: 'var(--red-soft)', fg: 'var(--red)' },
+                    { title: '内网 IP', list: extracted.privateIps, bg: 'var(--accent-soft)', fg: 'var(--accent)' },
+                    { title: 'URL', list: extracted.urls, bg: 'var(--orange-soft)', fg: 'var(--orange)' },
+                    { title: '域名', list: extracted.domains, bg: 'var(--amber-soft)', fg: 'var(--amber)' },
+                    { title: '文件哈希', list: extracted.hashes, bg: 'var(--purple-soft)', fg: 'var(--purple)' },
                   ].map(
                     (grp) =>
                       grp.list.length > 0 && (
                         <div key={grp.title} className="space-y-1.5">
-                          <div className="flex items-center justify-between text-slate-400">
+                          <div
+                            className="flex items-center justify-between text-[12px]"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
                             <span>
                               {grp.title} ({grp.list.length})
                             </span>
                             <button
                               onClick={() => copy(grp.title, grp.list.join('\n'))}
-                              className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                              className="font-medium hover:underline cursor-pointer"
+                              style={{ color: 'var(--accent)' }}
                             >
                               {copiedId === grp.title ? '已复制' : '复制全部'}
                             </button>
@@ -324,7 +413,8 @@ export function IRToolboxDrawer({
                                 key={val}
                                 onClick={() => setHuntQuery(val)}
                                 title="点击立即跨全部证据反查"
-                                className={`px-2 py-0.5 rounded border font-mono text-[11px] cursor-pointer hover:opacity-90 break-all text-left ${grp.cls}`}
+                                className="px-2.5 py-0.5 rounded-full font-mono text-[11px] font-medium cursor-pointer break-all text-left"
+                                style={{ backgroundColor: grp.bg, color: grp.fg }}
                               >
                                 {val}
                               </button>
@@ -341,46 +431,90 @@ export function IRToolboxDrawer({
           {tab === 'cheatsheet' && (
             <div className="space-y-5">
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search
+                  className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2"
+                  style={{ color: 'var(--text-tertiary)' }}
+                />
                 <input
                   type="text"
                   value={cheatQuery}
                   onChange={(e) => setCheatQuery(e.target.value)}
                   placeholder="快速检索 Windows Event ID（如 4723 / 4725 / 1102 / DCSync）..."
-                  className="w-full pl-8 pr-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                  className="apple-input w-full pl-8 pr-3 py-2 text-[12.5px]"
                 />
               </div>
 
               <div className="space-y-2">
-                <div className="font-semibold text-slate-200">高频 Windows 安全事件 ID 速查</div>
-                <div className="divide-y divide-slate-800/70 rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
+                <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  高频 Windows 安全事件 ID 速查
+                </div>
+                <div
+                  className="divide-y divide-[var(--border-subtle)] rounded-2xl overflow-hidden"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-alt)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
                   {filteredEvents.map((e) => (
-                    <div key={e.id} className="p-3 space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-cyan-300 bg-cyan-500/15 px-2 py-0.5 rounded">
+                    <div key={e.id} className="p-3.5 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className="font-mono font-bold px-2 py-0.5 rounded-full text-[11.5px]"
+                          style={{
+                            backgroundColor: 'var(--accent-soft)',
+                            color: 'var(--accent)',
+                          }}
+                        >
                           {e.id}
                         </span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+                        <span
+                          className="text-[10.5px] px-2 py-0.5 rounded-full"
+                          style={{
+                            backgroundColor: 'var(--bg-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
                           {e.category}
                         </span>
-                        <span className="font-semibold text-slate-100">{e.title}</span>
+                        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {e.title}
+                        </span>
                       </div>
-                      <p className="text-slate-400 leading-relaxed">{e.meaning}</p>
+                      <p className="leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                        {e.meaning}
+                      </p>
                     </div>
                   ))}
                 </div>
               </div>
 
               <div className="space-y-2">
-                <div className="font-semibold text-slate-200">域渗透与内网横向重点监控端口</div>
-                <div className="divide-y divide-slate-800/70 rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
+                <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  域渗透与内网横向重点监控端口
+                </div>
+                <div
+                  className="divide-y divide-[var(--border-subtle)] rounded-2xl overflow-hidden"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-alt)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
                   {AD_PORTS_CHEATSHEET.map((p) => (
-                    <div key={p.port} className="p-3 flex items-start justify-between gap-3">
+                    <div key={p.port} className="p-3.5 flex items-start justify-between gap-3">
                       <div className="shrink-0">
-                        <div className="font-mono font-bold text-amber-300">{p.port}</div>
-                        <div className="text-[10px] text-slate-500">{p.proto}</div>
+                        <div className="font-mono font-bold" style={{ color: 'var(--orange)' }}>
+                          {p.port}
+                        </div>
+                        <div className="text-[10.5px]" style={{ color: 'var(--text-tertiary)' }}>
+                          {p.proto}
+                        </div>
                       </div>
-                      <div className="text-slate-300 text-right leading-relaxed">{p.risk}</div>
+                      <div
+                        className="text-right leading-relaxed"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {p.risk}
+                      </div>
                     </div>
                   ))}
                 </div>

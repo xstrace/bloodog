@@ -184,7 +184,7 @@ export interface StoryboardItem {
   id: string;
   pinnedAt: string;
   eventTime: string;
-  sourceModule: 'AD' | 'HOST' | 'MANUAL';
+  sourceModule: 'AD' | 'HOST' | 'ARTIFACT' | 'MANUAL';
   sourceHostOrDomain: string;
   tactic: MitreTactic;
   severity: HostSeverity;
@@ -193,4 +193,4 @@ export interface StoryboardItem {
   note: string;
 }
 
-export type WorkspaceModule = 'ad' | 'host' | 'storyboard';
+export type WorkspaceModule = 'ad' | 'host' | 'artifact' | 'storyboard';

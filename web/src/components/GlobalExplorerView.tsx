@@ -29,7 +29,7 @@ import type {
 } from '../types/snapshot';
 import type { ADGraphEngine } from '../engine/graphEngine';
 import { getEdgeMeta, isDangerousAclEdge, isDelegationEdge } from '../engine/edgeMeta';
-import { NODE_STYLE_META, NodeTypeIcon, shortNodeName } from './uiTheme';
+import { getGraphPalette, NODE_STYLE_META, NodeTypeIcon, shortNodeName, type ThemeMode } from './uiTheme';
 import { NodeInspector } from './NodeInspector';
 
 function svgDataUri(pathMarkup: string): string {
@@ -94,6 +94,7 @@ interface GlobalModel {
 }
 
 interface GlobalExplorerViewProps {
+  theme: ThemeMode;
   engine: ADGraphEngine;
   nodeRiskMap: Map<string, RiskFinding[]>;
   onFocusGraph: (req: GraphFocusRequest) => void;
@@ -348,6 +349,7 @@ function buildGlobalModel(
 }
 
 export function GlobalExplorerView({
+  theme,
   engine,
   nodeRiskMap,
   onFocusGraph,
@@ -769,257 +771,259 @@ export function GlobalExplorerView({
     layoutMode,
   ]);
 
-  const getStylesheet = (): any[] => [
-    {
-      selector: 'node',
-      style: {
-        shape: 'data(shape)',
-        width: 40,
-        height: 40,
-        'background-color': 'data(color)',
-        'background-image': 'data(icon)',
-        'background-fit': 'none',
-        'background-width': '52%',
-        'background-height': '52%',
-        'border-width': 2.5,
-        'border-color': '#0b1120',
-        label: 'data(label)',
-        color: '#e2e8f0',
-        'font-size': 10.5,
-        'font-weight': 600,
-        'font-family': 'Inter, PingFang SC, Microsoft YaHei, sans-serif',
-        'text-valign': 'bottom',
-        'text-halign': 'center',
-        'text-margin-y': 6,
-        'text-background-color': '#090d16',
-        'text-background-opacity': 0.88,
-        'text-background-padding': '2.5px',
-        'text-background-shape': 'roundrectangle',
-        'text-max-width': '125px',
-        'text-wrap': 'ellipsis',
+  const getStylesheet = (currentTheme: ThemeMode): any[] => {
+    const p = getGraphPalette(currentTheme);
+    return [
+      {
+        selector: 'node',
+        style: {
+          shape: 'data(shape)',
+          width: 40,
+          height: 40,
+          'background-color': 'data(color)',
+          'background-image': 'data(icon)',
+          'background-fit': 'none',
+          'background-width': '52%',
+          'background-height': '52%',
+          'border-width': 2.5,
+          'border-color': p.nodeBorder,
+          label: 'data(label)',
+          color: p.labelColor,
+          'font-size': 10.5,
+          'font-weight': 600,
+          'font-family': '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif',
+          'text-valign': 'bottom',
+          'text-halign': 'center',
+          'text-margin-y': 6,
+          'text-background-color': p.labelBg,
+          'text-background-opacity': 0.94,
+          'text-background-padding': '2.5px',
+          'text-background-shape': 'roundrectangle',
+          'text-max-width': '125px',
+          'text-wrap': 'ellipsis',
+        },
       },
-    },
-    {
-      selector: 'node[nodeType = "Domain"]',
-      style: { width: 56, height: 56, 'font-size': 12.5 },
-    },
-    // Expanded Compound Container Box (OU / Security Group Card!)
-    {
-      selector: 'node[isCompoundBox = "yes"]',
-      style: {
-        shape: 'round-rectangle',
-        'background-color': '#0e1729',
-        'background-opacity': 0.86,
-        'background-image': 'none',
-        'border-width': 1.8,
-        'border-style': 'solid',
-        'border-color': 'data(borderAccent)',
-        'border-opacity': 0.55,
-        padding: '28px',
-        'text-valign': 'top',
-        'text-halign': 'center',
-        'text-margin-y': -10,
-        'font-size': 12,
-        'font-weight': 700,
-        color: '#f8fafc',
-        'text-background-color': '#0f1c34',
-        'text-background-opacity': 1,
-        'text-background-padding': '5px',
-        'text-background-shape': 'roundrectangle',
-        'text-border-width': 1,
-        'text-border-color': 'data(borderAccent)',
-        'text-border-opacity': 0.55,
-        'text-max-width': '240px',
+      {
+        selector: 'node[nodeType = "Domain"]',
+        style: { width: 56, height: 56, 'font-size': 12.5 },
       },
-    },
-    {
-      selector: 'node[tier0 = "yes"][isCompoundBox = "no"]',
-      style: {
-        'border-width': 3.5,
-        'border-color': '#fbbf24',
-        'outline-width': 3.5,
-        'outline-color': '#fbbf24',
-        'outline-opacity': 0.25,
-        'outline-offset': 2,
+      {
+        selector: 'node[isCompoundBox = "yes"]',
+        style: {
+          shape: 'round-rectangle',
+          'background-color': p.compoundBg,
+          'background-opacity': currentTheme === 'light' ? 0.94 : 0.9,
+          'background-image': 'none',
+          'border-width': 1.5,
+          'border-style': 'solid',
+          'border-color': 'data(borderAccent)',
+          'border-opacity': currentTheme === 'light' ? 0.42 : 0.52,
+          padding: '28px',
+          'text-valign': 'top',
+          'text-halign': 'center',
+          'text-margin-y': -10,
+          'font-size': 12,
+          'font-weight': 600,
+          color: p.compoundHeaderText,
+          'text-background-color': p.compoundHeaderBg,
+          'text-background-opacity': 1,
+          'text-background-padding': '5px',
+          'text-background-shape': 'roundrectangle',
+          'text-border-width': 1,
+          'text-border-color': 'data(borderAccent)',
+          'text-border-opacity': 0.35,
+          'text-max-width': '240px',
+        },
       },
-    },
-    {
-      selector: 'node[riskLevel = "critical"][tier0 = "no"][isCompoundBox = "no"]',
-      style: {
-        'border-width': 3,
-        'border-color': '#f43f5e',
-        'outline-width': 3,
-        'outline-color': '#f43f5e',
-        'outline-opacity': 0.24,
-        'outline-offset': 2,
+      {
+        selector: 'node[tier0 = "yes"][isCompoundBox = "no"]',
+        style: {
+          'border-width': 3.5,
+          'border-color': '#ff9500',
+          'outline-width': 3.5,
+          'outline-color': '#ff9500',
+          'outline-opacity': 0.24,
+          'outline-offset': 2,
+        },
       },
-    },
-    {
-      selector: 'node[collapsed = "yes"]',
-      style: {
-        width: 52,
-        height: 46,
-        'border-style': 'double',
-        'border-width': 4,
-        'border-color': '#38bdf8',
+      {
+        selector: 'node[riskLevel = "critical"][tier0 = "no"][isCompoundBox = "no"]',
+        style: {
+          'border-width': 3,
+          'border-color': '#ff3b30',
+          'outline-width': 3,
+          'outline-color': '#ff3b30',
+          'outline-opacity': 0.22,
+          'outline-offset': 2,
+        },
       },
-    },
-    {
-      selector: 'node[enabled = "no"][isCompoundBox = "no"]',
-      style: {
-        'background-opacity': 0.48,
-        'border-style': 'dashed',
-        'border-color': '#94a3b8',
+      {
+        selector: 'node[collapsed = "yes"]',
+        style: {
+          width: 52,
+          height: 46,
+          'border-style': 'double',
+          'border-width': 4,
+          'border-color': '#007aff',
+        },
       },
-    },
-    {
-      selector: 'node[dimByFilter = "yes"][isCompoundBox = "no"]',
-      style: { opacity: 0.2 },
-    },
-    {
-      selector: 'node[isCluster = "yes"]',
-      style: {
-        shape: 'round-rectangle',
-        width: 122,
-        height: 30,
-        'background-color': '#111e38',
-        'background-image': 'none',
-        'border-width': 1.5,
-        'border-style': 'dashed',
-        'border-color': 'data(color)',
-        color: '#bae6fd',
-        'font-size': 10.5,
-        'font-weight': 600,
-        'text-valign': 'center',
-        'text-halign': 'center',
-        'text-margin-y': 0,
-        'text-background-opacity': 0,
-        'text-max-width': '116px',
+      {
+        selector: 'node[enabled = "no"][isCompoundBox = "no"]',
+        style: {
+          'background-opacity': 0.48,
+          'border-style': 'dashed',
+          'border-color': '#8e8e93',
+        },
       },
-    },
-    {
-      selector: 'node[isCollapsePill = "yes"]',
-      style: {
-        shape: 'round-rectangle',
-        width: 96,
-        height: 26,
-        'background-color': '#0f172a',
-        'background-image': 'none',
-        'border-width': 1,
-        'border-color': '#475569',
-        color: '#94a3b8',
-        'font-size': 10,
-        'text-valign': 'center',
-        'text-halign': 'center',
-        'text-margin-y': 0,
-        'text-background-opacity': 0,
+      {
+        selector: 'node[dimByFilter = "yes"][isCompoundBox = "no"]',
+        style: { opacity: 0.2 },
       },
-    },
-    {
-      selector: 'edge[kind = "containerLink"]',
-      style: {
-        width: 1.2,
-        'line-color': '#334155',
-        'target-arrow-color': '#475569',
-        'target-arrow-shape': 'triangle',
-        'arrow-scale': 0.65,
-        'curve-style': 'bezier',
-        opacity: 0.26,
-        'z-index': 1,
+      {
+        selector: 'node[isCluster = "yes"]',
+        style: {
+          shape: 'round-rectangle',
+          width: 122,
+          height: 30,
+          'background-color': p.clusterBg,
+          'background-image': 'none',
+          'border-width': 1.4,
+          'border-style': 'dashed',
+          'border-color': 'data(color)',
+          color: p.clusterText,
+          'font-size': 10.5,
+          'font-weight': 600,
+          'text-valign': 'center',
+          'text-halign': 'center',
+          'text-margin-y': 0,
+          'text-background-opacity': 0,
+          'text-max-width': '116px',
+        },
       },
-    },
-    {
-      selector: 'edge[kind = "tree"]',
-      style: {
-        width: 1.4,
-        'line-color': '#334155',
-        'target-arrow-color': '#475569',
-        'target-arrow-shape': 'triangle',
-        'arrow-scale': 0.7,
-        'curve-style': 'bezier',
-        opacity: 0.7,
+      {
+        selector: 'node[isCollapsePill = "yes"]',
+        style: {
+          shape: 'round-rectangle',
+          width: 96,
+          height: 26,
+          'background-color': p.collapseBg,
+          'background-image': 'none',
+          'border-width': 1,
+          'border-color': p.treeEdge,
+          color: p.collapseText,
+          'font-size': 10,
+          'text-valign': 'center',
+          'text-halign': 'center',
+          'text-margin-y': 0,
+          'text-background-opacity': 0,
+        },
       },
-    },
-    {
-      selector: 'edge[kind = "cluster"]',
-      style: {
-        width: 1.3,
-        'line-color': '#475569',
-        'line-style': 'dashed',
-        'curve-style': 'bezier',
-        opacity: 0.7,
+      {
+        selector: 'edge[kind = "containerLink"]',
+        style: {
+          width: 1.2,
+          'line-color': p.treeEdge,
+          'target-arrow-color': p.treeArrow,
+          'target-arrow-shape': 'triangle',
+          'arrow-scale': 0.65,
+          'curve-style': 'bezier',
+          opacity: 0.45,
+          'z-index': 1,
+        },
       },
-    },
-    {
-      selector: 'edge[kind = "gpo"], edge[kind = "trust"]',
-      style: {
-        width: 2,
-        'line-color': 'data(color)',
-        'target-arrow-color': 'data(color)',
-        'target-arrow-shape': 'triangle',
-        'line-style': 'dashed',
-        'curve-style': 'bezier',
-        label: 'data(label)',
-        color: 'data(color)',
-        'font-size': 9.5,
-        'font-weight': 600,
-        'text-background-color': '#090d16',
-        'text-background-opacity': 0.9,
-        'text-background-padding': '2.5px',
+      {
+        selector: 'edge[kind = "tree"]',
+        style: {
+          width: 1.4,
+          'line-color': p.treeEdge,
+          'target-arrow-color': p.treeArrow,
+          'target-arrow-shape': 'triangle',
+          'arrow-scale': 0.7,
+          'curve-style': 'bezier',
+          opacity: 0.75,
+        },
       },
-    },
-    {
-      selector: 'edge[kind = "acl"], edge[kind = "delegation"]',
-      style: {
-        width: 2.4,
-        'line-color': 'data(color)',
-        'target-arrow-color': 'data(color)',
-        'target-arrow-shape': 'triangle',
-        'arrow-scale': 1.05,
-        'curve-style': 'unbundled-bezier',
-        'control-point-distances': 48,
-        'control-point-weights': 0.5,
-        'line-style': 'dashed',
-        'line-dash-pattern': [6, 3],
-        label: 'data(label)',
-        color: '#fda4af',
-        'font-size': 9.5,
-        'font-weight': 700,
-        'font-family': 'JetBrains Mono, ui-monospace, monospace',
-        'text-rotation': 'autorotate',
-        'text-background-color': '#090d16',
-        'text-background-opacity': 0.92,
-        'text-background-padding': '2.5px',
-        'text-border-width': 0.8,
-        'text-border-color': 'data(color)',
-        'text-border-opacity': 0.55,
-        'z-index': 25,
+      {
+        selector: 'edge[kind = "cluster"]',
+        style: {
+          width: 1.3,
+          'line-color': p.treeEdge,
+          'line-style': 'dashed',
+          'curve-style': 'bezier',
+          opacity: 0.75,
+        },
       },
-    },
-    {
-      selector: 'node:selected[isCompoundBox = "no"]',
-      style: {
-        'border-width': 4,
-        'border-color': '#38bdf8',
-        'outline-width': 5,
-        'outline-color': '#38bdf8',
-        'outline-opacity': 0.35,
-        'outline-offset': 3,
+      {
+        selector: 'edge[kind = "gpo"], edge[kind = "trust"]',
+        style: {
+          width: 2,
+          'line-color': 'data(color)',
+          'target-arrow-color': 'data(color)',
+          'target-arrow-shape': 'triangle',
+          'line-style': 'dashed',
+          'curve-style': 'bezier',
+          label: 'data(label)',
+          color: 'data(color)',
+          'font-size': 9.5,
+          'font-weight': 600,
+          'text-background-color': p.labelBg,
+          'text-background-opacity': 0.94,
+          'text-background-padding': '2.5px',
+        },
       },
-    },
-    {
-      selector: 'node:selected[isCompoundBox = "yes"]',
-      style: {
-        'border-width': 2.5,
-        'border-color': '#38bdf8',
-        'border-opacity': 0.95,
+      {
+        selector: 'edge[kind = "acl"], edge[kind = "delegation"]',
+        style: {
+          width: 2.3,
+          'line-color': 'data(color)',
+          'target-arrow-color': 'data(color)',
+          'target-arrow-shape': 'triangle',
+          'arrow-scale': 1.0,
+          'curve-style': 'unbundled-bezier',
+          'control-point-distances': 48,
+          'control-point-weights': 0.5,
+          'line-style': 'dashed',
+          'line-dash-pattern': [6, 3],
+          label: 'data(label)',
+          color: p.dangerLabelColor,
+          'font-size': 9.5,
+          'font-weight': 700,
+          'font-family': '"SF Mono", ui-monospace, Menlo, monospace',
+          'text-rotation': 'autorotate',
+          'text-background-color': p.labelBg,
+          'text-background-opacity': 0.95,
+          'text-background-padding': '2.5px',
+          'text-border-width': 0.8,
+          'text-border-color': 'data(color)',
+          'text-border-opacity': 0.45,
+          'z-index': 25,
+        },
       },
-    },
-    {
-      selector: '.dimmed',
-      style: { opacity: 0.14 },
-    },
-  ];
+      {
+        selector: 'node:selected[isCompoundBox = "no"]',
+        style: {
+          'border-width': 4,
+          'border-color': '#007aff',
+          'outline-width': 5,
+          'outline-color': '#007aff',
+          'outline-opacity': 0.32,
+          'outline-offset': 3,
+        },
+      },
+      {
+        selector: 'node:selected[isCompoundBox = "yes"]',
+        style: {
+          'border-width': 2.5,
+          'border-color': '#007aff',
+          'border-opacity': 0.95,
+        },
+      },
+      {
+        selector: '.dimmed',
+        style: { opacity: 0.14 },
+      },
+    ];
+  };
 
   // Deterministic, ultra-clean widescreen layout engine for all 3 global modes!
   const applyGlobalLayout = (cy: Core, mode: GlobalLayout) => {
@@ -1220,7 +1224,7 @@ export function GlobalExplorerView({
       const cy = cytoscape({
         container: containerRef.current,
         elements: cyElements,
-        style: getStylesheet(),
+        style: getStylesheet(theme),
         minZoom: 0.15,
         maxZoom: 2.8,
         wheelSensitivity: 0.25,
@@ -1305,6 +1309,12 @@ export function GlobalExplorerView({
   }, [cyElements]);
 
   useEffect(() => {
+    if (cyRef.current) {
+      cyRef.current.style(getStylesheet(theme));
+    }
+  }, [theme]);
+
+  useEffect(() => {
     return () => {
       cyRef.current?.destroy();
       cyRef.current = null;
@@ -1346,7 +1356,7 @@ export function GlobalExplorerView({
   const handleExportPng = () => {
     const cy = cyRef.current;
     if (!cy) return;
-    const png64 = cy.png({ bg: '#090d16', full: true, scale: 2 });
+    const png64 = cy.png({ bg: getGraphPalette(theme).exportBg, full: true, scale: 2 });
     const a = document.createElement('a');
     a.href = png64;
     a.download = `bloodog_global_${new Date().toISOString().slice(0, 10)}.png`;
@@ -1364,37 +1374,37 @@ export function GlobalExplorerView({
   const entityFilterOrder: NodeType[] = ['OU', 'GPO', 'Trust', 'Group', 'Computer', 'User'];
 
   return (
-    <div className="h-[calc(100vh-102px)] flex flex-col overflow-hidden">
+    <div className="h-[calc(100vh-100px)] flex flex-col overflow-hidden">
       {/* Top Global Control Bar */}
-      <div className="px-4 py-2.5 bg-[#0b1120] border-b border-slate-800/90 flex flex-wrap items-center gap-2 z-20 text-xs">
+      <div
+        className="px-4 py-2.5 flex flex-wrap items-center gap-2 z-20 text-[12px]"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderBottom: '1px solid var(--border)',
+        }}
+      >
         <button
           onClick={() => setShowOutline((v) => !v)}
-          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-300 cursor-pointer"
+          className="apple-btn-secondary p-1.5"
           title="显示/隐藏左侧全域大纲"
         >
           {showOutline ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
         </button>
 
         {/* Perspective Switcher */}
-        <div className="inline-flex rounded-lg bg-slate-900 p-0.5 border border-slate-800">
+        <div className="apple-segmented">
           <button
             onClick={() => setPerspective('org')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium transition cursor-pointer ${
-              perspective === 'org'
-                ? 'bg-cyan-500/20 text-cyan-200'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
+            data-active={perspective === 'org'}
+            className="apple-segmented-item inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px]"
           >
             <FolderTree className="w-3.5 h-3.5" />
             组织架构视角 (OU)
           </button>
           <button
             onClick={() => setPerspective('groups')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium transition cursor-pointer ${
-              perspective === 'groups'
-                ? 'bg-cyan-500/20 text-cyan-200'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
+            data-active={perspective === 'groups'}
+            className="apple-segmented-item inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px]"
           >
             <Users className="w-3.5 h-3.5" />
             安全组视角 (Group)
@@ -1405,15 +1415,20 @@ export function GlobalExplorerView({
         <div className="flex items-center gap-1">
           <button
             onClick={expandSkeletonOnly}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"
+            className="apple-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[12px]"
             title="全部折叠为紧凑容器骨架"
           >
-            <ChevronsDownUp className="w-3.5 h-3.5 text-slate-400" />
+            <ChevronsDownUp className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
             全部折叠
           </button>
           <button
             onClick={expandRecommended}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-cyan-300 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[10px] text-[12px] font-medium cursor-pointer transition"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              color: 'var(--accent)',
+              border: '1px solid var(--accent-border)',
+            }}
             title="按推荐阈值智能收敛"
           >
             <Layers className="w-3.5 h-3.5" />
@@ -1421,11 +1436,11 @@ export function GlobalExplorerView({
           </button>
           <button
             onClick={expandAllContainers}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"
+            className="apple-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[12px]"
             title="展开所有容器分组"
           >
-            <ChevronsUpDown className="w-3.5 h-3.5 text-slate-400" />
-            展开全部容器
+            <ChevronsUpDown className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+            展开全部
           </button>
         </div>
 
@@ -1436,7 +1451,7 @@ export function GlobalExplorerView({
             setBucketLimit(Number(e.target.value));
             setBucketOverrides({});
           }}
-          className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700/80 text-slate-200 focus:outline-none focus:border-cyan-500 cursor-pointer"
+          className="apple-input px-2.5 py-1.5 text-[12px] cursor-pointer"
           title="每个容器下同类型实体的截断数量，超出部分自动收纳为可点击展开的 +N 气泡"
         >
           <option value={3}>单组截断：前 3 个</option>
@@ -1449,11 +1464,20 @@ export function GlobalExplorerView({
         {/* Risk Overlay & Highlight */}
         <button
           onClick={() => setOverlayRiskEdges((v) => !v)}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] font-medium transition cursor-pointer"
+          style={
             overlayRiskEdges
-              ? 'bg-rose-500/20 text-rose-200 border-rose-500/40'
-              : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
-          }`}
+              ? {
+                  backgroundColor: 'var(--red-soft)',
+                  color: 'var(--red)',
+                  border: '1px solid var(--red-border)',
+                }
+              : {
+                  backgroundColor: 'var(--bg-subtle)',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border)',
+                }
+          }
         >
           <GitBranch className="w-3.5 h-3.5" />
           叠加高危红线 ({stats.overlayEdgeCount})
@@ -1461,11 +1485,20 @@ export function GlobalExplorerView({
 
         <button
           onClick={() => setRiskOnlyHighlight((v) => !v)}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] font-medium transition cursor-pointer"
+          style={
             riskOnlyHighlight
-              ? 'bg-amber-500/20 text-amber-200 border-amber-500/40'
-              : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
-          }`}
+              ? {
+                  backgroundColor: 'var(--orange-soft)',
+                  color: 'var(--orange)',
+                  border: '1px solid var(--orange-border)',
+                }
+              : {
+                  backgroundColor: 'var(--bg-subtle)',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border)',
+                }
+          }
         >
           <ShieldAlert className="w-3.5 h-3.5" />
           聚焦风险资产
@@ -1479,15 +1512,18 @@ export function GlobalExplorerView({
               <button
                 key={t}
                 onClick={() => setTypeEnabled((prev) => ({ ...prev, [t]: !prev[t] }))}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] transition cursor-pointer ${
-                  on
-                    ? 'bg-slate-800/90 text-slate-200 border-slate-700'
-                    : 'bg-slate-950/60 text-slate-500 border-slate-800/70 line-through'
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition cursor-pointer ${
+                  on ? '' : 'line-through opacity-55'
                 }`}
+                style={{
+                  backgroundColor: on ? 'var(--bg-surface)' : 'var(--bg-subtle)',
+                  color: on ? 'var(--text-primary)' : 'var(--text-tertiary)',
+                  border: '1px solid var(--border-strong)',
+                }}
               >
                 <span
                   className="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: NODE_STYLE_META[t].color, opacity: on ? 1 : 0.3 }}
+                  style={{ backgroundColor: NODE_STYLE_META[t].color, opacity: on ? 1 : 0.35 }}
                 />
                 {NODE_STYLE_META[t].label.replace(/ \(.*\)/, '')}
               </button>
@@ -1498,38 +1534,59 @@ export function GlobalExplorerView({
 
       {/* Main 3-Pane Workspace */}
       <div className="flex-1 flex min-h-0 relative">
-        {/* Left Synced Outline Tree */}
+        {/* Left Synced macOS Finder-Style Outline Sidebar */}
         {showOutline && (
-          <aside className="w-64 xl:w-72 shrink-0 border-r border-slate-800/90 bg-[#0a101d] flex flex-col overflow-hidden">
-            <div className="p-3 border-b border-slate-800/80 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-200">全域资产大纲</span>
-                <span className="font-mono text-[11px] text-cyan-300 tabular-nums">
-                  {stats.visibleReal}/{stats.totalReal} 展示
+          <aside
+            className="w-64 xl:w-72 shrink-0 flex flex-col overflow-hidden"
+            style={{
+              backgroundColor: 'var(--bg-surface-alt)',
+              borderRight: '1px solid var(--border)',
+            }}
+          >
+            <div
+              className="p-3 space-y-2.5"
+              style={{ borderBottom: '1px solid var(--border)' }}
+            >
+              <div className="flex items-center justify-between text-[12px]">
+                <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  全域资产大纲
+                </span>
+                <span
+                  className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  {stats.visibleReal}/{stats.totalReal}
                 </span>
               </div>
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Search
+                  className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2"
+                  style={{ color: 'var(--text-tertiary)' }}
+                />
                 <input
                   type="text"
                   value={outlineSearch}
                   onChange={(e) => setOutlineSearch(e.target.value)}
-                  placeholder="快速定位用户 / 组 / 主机 / OU..."
-                  className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                  placeholder="搜索用户 / 组 / 主机 / OU..."
+                  className="apple-input w-full pl-8 pr-2.5 py-1.5 text-[12px]"
                 />
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-2 space-y-0.5 text-xs">
+            <div className="flex-1 overflow-y-auto p-2 space-y-0.5 text-[12px]">
               {/* Root Domain & Boundary Assets */}
               {model.rootId && (
                 <div
                   onClick={() => focusEntityFromOutline(model.rootId)}
-                  className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer ${
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition"
+                  style={
                     selectedNodeId === model.rootId
-                      ? 'bg-cyan-500/20 text-cyan-200'
-                      : 'hover:bg-slate-800/70 text-slate-200'
-                  }`}
+                      ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
+                      : { color: 'var(--text-primary)' }
+                  }
                 >
                   <span style={{ color: NODE_STYLE_META.Domain.color }}>
                     <NodeTypeIcon type="Domain" className="w-3.5 h-3.5" />
@@ -1537,7 +1594,10 @@ export function GlobalExplorerView({
                   <span className="font-semibold truncate flex-1">
                     {engine.getNode(model.rootId)?.name}
                   </span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: 'var(--orange-solid)' }}
+                  />
                 </div>
               )}
 
@@ -1547,22 +1607,27 @@ export function GlobalExplorerView({
                 if (!n) return null;
                 if (outlineQuery && !n.name.toLowerCase().includes(outlineQuery)) return null;
                 const risks = nodeRiskMap.get(id) || [];
+                const active = selectedNodeId === id;
                 return (
                   <div
                     key={id}
                     onClick={() => focusEntityFromOutline(id)}
-                    className={`flex items-center gap-2 pl-6 pr-2 py-1 rounded-lg cursor-pointer ${
-                      selectedNodeId === id
-                        ? 'bg-cyan-500/20 text-cyan-200'
-                        : 'hover:bg-slate-800/70 text-slate-300'
-                    }`}
+                    className="flex items-center gap-2 pl-6 pr-2.5 py-1.5 rounded-lg cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                    style={
+                      active
+                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
+                        : { color: 'var(--text-secondary)' }
+                    }
                   >
                     <span style={{ color: NODE_STYLE_META[n.type].color }}>
                       <NodeTypeIcon type={n.type} className="w-3.5 h-3.5" />
                     </span>
-                    <span className="truncate flex-1">{shortNodeName(n)}</span>
+                    <span className="truncate flex-1 font-medium">{shortNodeName(n)}</span>
                     {risks.length > 0 && (
-                      <span className="px-1 rounded bg-rose-500/20 text-rose-300 font-mono text-[10px]">
+                      <span
+                        className="px-1.5 rounded-full font-mono text-[10px] font-semibold"
+                        style={{ backgroundColor: 'var(--red-soft)', color: 'var(--red)' }}
+                      >
                         {risks.length}
                       </span>
                     )}
@@ -1585,17 +1650,20 @@ export function GlobalExplorerView({
                 const selfMatch = !outlineQuery || c.label.toLowerCase().includes(outlineQuery);
                 if (outlineQuery && !selfMatch && matchingKids.length === 0) return null;
 
+                const activeContainer = selectedNodeId === c.id;
+
                 return (
                   <div key={c.id} className="pt-0.5">
                     <div
                       onClick={() =>
                         c.isVirtual ? toggleContainer(c.id) : focusEntityFromOutline(c.id)
                       }
-                      className={`flex items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-lg cursor-pointer ${
-                        selectedNodeId === c.id
-                          ? 'bg-cyan-500/20 text-cyan-200'
-                          : 'hover:bg-slate-800/70 text-slate-200'
-                      }`}
+                      className="flex items-center gap-1.5 pl-3 pr-2.5 py-1.5 rounded-lg cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                      style={
+                        activeContainer
+                          ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
+                          : { color: 'var(--text-primary)' }
+                      }
                     >
                       {c.children.length > 0 ? (
                         <button
@@ -1604,7 +1672,8 @@ export function GlobalExplorerView({
                             e.stopPropagation();
                             toggleContainer(c.id);
                           }}
-                          className="p-0.5 text-slate-500 hover:text-slate-200 cursor-pointer shrink-0"
+                          className="p-0.5 cursor-pointer shrink-0"
+                          style={{ color: 'var(--text-tertiary)' }}
                         >
                           {expandedContainers.has(c.id) ? (
                             <ChevronDown className="w-3.5 h-3.5" />
@@ -1620,28 +1689,36 @@ export function GlobalExplorerView({
                       </span>
                       <span className="truncate flex-1 font-medium">{c.label}</span>
                       {c.tier0 && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: 'var(--orange-solid)' }}
+                        />
                       )}
-                      <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                      <span
+                        className="text-[11px] font-mono shrink-0"
+                        style={{ color: 'var(--text-tertiary)' }}
+                      >
                         {c.children.length}
                       </span>
                     </div>
 
                     {isExp && matchingKids.length > 0 && (
-                      <div className="space-y-0.5">
+                      <div className="space-y-0.5 mt-0.5">
                         {matchingKids.map((kid) => {
                           const kn = engine.getNode(kid);
                           if (!kn) return null;
                           const risks = nodeRiskMap.get(kid) || [];
+                          const activeKid = selectedNodeId === kid;
                           return (
                             <div
                               key={kid}
                               onClick={() => focusEntityFromOutline(kid)}
-                              className={`flex items-center gap-1.5 pl-9 pr-2 py-1 rounded-lg cursor-pointer ${
-                                selectedNodeId === kid
-                                  ? 'bg-cyan-500/20 text-cyan-200'
-                                  : 'hover:bg-slate-800/70 text-slate-300'
-                              }`}
+                              className="flex items-center gap-1.5 pl-9 pr-2.5 py-1 rounded-lg cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                              style={
+                                activeKid
+                                  ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
+                                  : { color: 'var(--text-secondary)' }
+                              }
                             >
                               <span
                                 style={{ color: NODE_STYLE_META[kn.type].color }}
@@ -1655,10 +1732,16 @@ export function GlobalExplorerView({
                               </span>
                               <span className="truncate flex-1">{shortNodeName(kn)}</span>
                               {kn.tier0 && (
-                                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: 'var(--orange-solid)' }}
+                                />
                               )}
                               {risks.length > 0 && (
-                                <span className="px-1 rounded bg-rose-500/20 text-rose-300 font-mono text-[10px] shrink-0">
+                                <span
+                                  className="px-1.5 rounded-full font-mono text-[10px] font-semibold shrink-0"
+                                  style={{ backgroundColor: 'var(--red-soft)', color: 'var(--red)' }}
+                                >
                                   {risks.length}
                                 </span>
                               )}
@@ -1672,68 +1755,90 @@ export function GlobalExplorerView({
               })}
             </div>
 
-            <div className="px-3 py-2 border-t border-slate-800/80 text-[11px] text-slate-500 flex items-center justify-between">
+            <div
+              className="px-3.5 py-2 text-[11px] flex items-center justify-between"
+              style={{
+                borderTop: '1px solid var(--border)',
+                color: 'var(--text-tertiary)',
+              }}
+            >
               <span>已折叠：{stats.hiddenCount} 项</span>
-              <span>双击容器可折叠</span>
+              <span>双击分组框可折叠</span>
             </div>
           </aside>
         )}
 
-        {/* Center Interactive Global Canvas */}
-        <div className="flex-1 relative bg-tactical-grid overflow-hidden">
+        {/* Center Interactive Apple Freeform Global Canvas */}
+        <div className="flex-1 relative apple-freeform-grid overflow-hidden">
           <div ref={containerRef} className="w-full h-full" />
 
           {/* Top-Left Compact Status Pill */}
-          <div className="absolute top-3 left-3 glass-toolbar rounded-xl px-3 py-1.5 text-[11px] text-slate-300 flex items-center gap-2.5 z-10">
-            <span className="font-semibold text-white">全局纵览</span>
-            <span className="text-cyan-300 font-mono tabular-nums">
-              已展 {stats.visibleReal} / 总计 {stats.totalReal} 实体
+          <div
+            className="absolute top-3.5 left-3.5 apple-glass rounded-full px-4 py-1.5 text-[12px] flex items-center gap-2.5 z-10"
+            style={{ boxShadow: 'var(--shadow-elevated)' }}
+          >
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              全局纵览
+            </span>
+            <span
+              className="font-mono font-semibold tabular-nums"
+              style={{ color: 'var(--accent)' }}
+            >
+              {stats.visibleReal} / {stats.totalReal} 实体
             </span>
             {stats.hiddenCount > 0 && (
-              <span className="text-slate-400 hidden md:inline">
-                · 折叠 <strong className="text-sky-300">{stats.hiddenCount}</strong> 项（点虚线{' '}
-                <code className="text-sky-300">+N</code> 展开，双击分组框折叠）
+              <span className="hidden md:inline" style={{ color: 'var(--text-secondary)' }}>
+                · 折叠 <strong style={{ color: 'var(--accent)' }}>{stats.hiddenCount}</strong> 项（点{' '}
+                <code className="font-mono" style={{ color: 'var(--accent)' }}>+N</code> 展开）
               </span>
             )}
           </div>
 
           {/* Top-Right Contextual Actions for Selected Node / Container */}
           {selectedNodeId && (
-            <div className="absolute top-3 right-3 glass-toolbar rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 z-10 border-cyan-500/30">
+            <div
+              className="absolute top-3.5 right-3.5 apple-glass rounded-xl px-2 py-1.5 flex items-center gap-1 z-10"
+              style={{ boxShadow: 'var(--shadow-elevated)' }}
+            >
               {selectedContainer && selectedContainer.children.length > 0 && (
                 <button
                   onClick={() => toggleContainer(selectedContainer.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-slate-800 text-xs text-cyan-300 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-[var(--bg-hover)] text-[12px] font-medium cursor-pointer transition"
+                  style={{ color: 'var(--accent)' }}
                 >
                   {selectedIsExpanded ? (
                     <>
                       <EyeOff className="w-3.5 h-3.5" />
-                      收起该分组 ({selectedContainer.children.length})
+                      收起分组 ({selectedContainer.children.length})
                     </>
                   ) : (
                     <>
                       <Eye className="w-3.5 h-3.5" />
-                      展开该分组 ({selectedContainer.children.length})
+                      展开分组 ({selectedContainer.children.length})
                     </>
                   )}
                 </button>
               )}
               <button
                 onClick={() => onFocusGraph({ mode: 'node', nodeId: selectedNodeId })}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-cyan-500/20 text-xs text-slate-200 hover:text-cyan-200 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-semibold cursor-pointer transition"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
               >
-                <Network className="w-3.5 h-3.5 text-cyan-400" />
-                在关系图谱深度分析
+                <Network className="w-3.5 h-3.5" />
+                在关系图谱分析
               </button>
             </div>
           )}
 
           {/* Bottom-Right Layout & Viewport Controls */}
-          <div className="absolute bottom-3 right-3 glass-toolbar rounded-xl p-1.5 flex items-center gap-1 z-10">
+          <div
+            className="absolute bottom-3.5 right-3.5 apple-glass rounded-xl p-1.5 flex items-center gap-1 z-10"
+            style={{ boxShadow: 'var(--shadow-elevated)' }}
+          >
             <select
               value={layoutMode}
               onChange={(e) => setLayoutMode(e.target.value as GlobalLayout)}
-              className="px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80 text-xs text-slate-200 focus:outline-none cursor-pointer"
+              className="apple-input px-2.5 py-1 text-[12px] cursor-pointer"
             >
               <option value="groupedMap">分区容器图谱 (推荐)</option>
               <option value="bilateral">双翼脑图 (左右展开)</option>
@@ -1741,28 +1846,32 @@ export function GlobalExplorerView({
             </select>
             <button
               onClick={() => cyRef.current?.zoom(cyRef.current.zoom() * 1.2)}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+              style={{ color: 'var(--text-secondary)' }}
               title="放大"
             >
               <ZoomIn className="w-4 h-4" />
             </button>
             <button
               onClick={() => cyRef.current?.zoom(cyRef.current.zoom() * 0.8)}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+              style={{ color: 'var(--text-secondary)' }}
               title="缩小"
             >
               <ZoomOut className="w-4 h-4" />
             </button>
             <button
               onClick={() => cyRef.current?.fit(undefined, 68)}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+              style={{ color: 'var(--text-secondary)' }}
               title="适应画布"
             >
               <Maximize2 className="w-4 h-4" />
             </button>
             <button
               onClick={handleExportPng}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-cyan-300 cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+              style={{ color: 'var(--accent)' }}
               title="导出全局图谱 PNG"
             >
               <Camera className="w-4 h-4" />

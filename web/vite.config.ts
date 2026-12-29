@@ -43,10 +43,26 @@ function classicFileProtocolPlugin(): Plugin {
             if (bodyCloseIdx < 0) continue;
 
             const classicTag = `<script>(function(){"use strict";\n${code}\n})();</script>\n  `;
-            file.source =
+            let finalHtml =
               withoutModuleScript.slice(0, bodyCloseIdx) +
               classicTag +
               withoutModuleScript.slice(bodyCloseIdx);
+
+            // Inject strict zero-egress Content-Security-Policy for production single-file HTML:
+            // Blocks all outbound fetch/XHR/WebSocket/Beacon/external scripts/fonts/frames at the browser level.
+            const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; media-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none';" />`;
+            if (!finalHtml.includes('Content-Security-Policy')) {
+              const headIdx = finalHtml.indexOf('<head>');
+              if (headIdx >= 0) {
+                finalHtml =
+                  finalHtml.slice(0, headIdx + '<head>'.length) +
+                  '\n    ' +
+                  cspMeta +
+                  finalHtml.slice(headIdx + '<head>'.length);
+              }
+            }
+
+            file.source = finalHtml;
           }
         }
       },

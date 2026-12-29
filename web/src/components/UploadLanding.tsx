@@ -2,23 +2,28 @@ import React, { useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  FileSearch,
   FileUp,
-  Layers,
   Lock,
+  Moon,
   Network,
   Play,
   Server,
   Shield,
-  ShieldCheck,
-  Sparkles,
+  Sun,
   Terminal,
+  Wrench,
 } from 'lucide-react';
+import type { ThemeMode } from './uiTheme';
 
 interface UploadLandingProps {
+  theme: ThemeMode;
+  onToggleTheme: () => void;
   onFilesSelected: (files: FileList) => Promise<void>;
   onLoadFullDemo: () => void;
   onLoadAdDemo: () => void;
   onLoadHostDemo: () => void;
+  onOpenArtifactAnalyzer: () => void;
   onOpenToolbox: () => void;
   error: string | null;
   loading: boolean;
@@ -27,35 +32,38 @@ interface UploadLandingProps {
 const COLLECTOR_TABS = [
   {
     id: 'linux',
-    label: 'Linux (单文件 sh)',
+    label: 'Linux',
     cmd: 'sudo bash collectors/triage_linux.sh',
-    note: '零依赖纯 Bash（无需 python/jq），自动采集进程树、网络连接、Cron/Systemd/SSH Key/Preload、登录历史与 /tmp 可疑文件，打包成单个 .zip。',
+    note: '零依赖纯 Bash，采集进程树、网络连接、Cron/Systemd/SSH Key/Preload、登录历史与 /tmp 可疑文件，输出单个 .zip。',
   },
   {
     id: 'windows',
-    label: 'Windows (单文件 ps1)',
+    label: 'Windows',
     cmd: 'powershell -ExecutionPolicy Bypass -File collectors\\triage_windows.ps1',
-    note: '零依赖原生 PowerShell 5.1/7，采集进程命令行、端口连接、计划任务/服务/Run注册表/WMI订阅、最近 7 天高危安全/PowerShell事件与历史命令，输出 .zip。',
+    note: '零依赖原生 PowerShell，采集进程命令行、端口连接、计划任务/服务/Run/WMI、近 7 天高危安全事件与命令历史，输出 .zip。',
   },
   {
     id: 'macos',
-    label: 'macOS (单文件 sh)',
+    label: 'macOS',
     cmd: 'sudo bash collectors/triage_macos.sh',
-    note: '零依赖纯 Bash，采集进程、lsof 网络外联、LaunchAgents/LaunchDaemons、Cron、SSH Keys、管理员账号与 zsh 历史，输出 .zip。',
+    note: '零依赖纯 Bash，采集进程、lsof 外联、LaunchAgents/Daemons、Cron、SSH Keys、管理员与 zsh 历史，输出 .zip。',
   },
   {
     id: 'ad',
-    label: 'AD 域 (单文件 py)',
+    label: 'AD 域',
     cmd: 'python3 collectors/ad_collect.py',
-    note: '单文件跨平台 Python 只读采集器（无参数运行直接启动交互向导，按提示输入即可），强制 read_only + 分页限流，绝不损坏生产域控。',
+    note: '单文件跨平台 Python 只读采集器（无参数运行直接启动中文交互向导），强制 read_only + 分页限流，绝不干扰域控。',
   },
 ] as const;
 
 export function UploadLanding({
+  theme,
+  onToggleTheme,
   onFilesSelected,
   onLoadFullDemo,
   onLoadAdDemo,
   onLoadHostDemo,
+  onOpenArtifactAnalyzer,
   onOpenToolbox,
   error,
   loading,
@@ -79,50 +87,101 @@ export function UploadLanding({
   };
 
   return (
-    <div className="min-h-screen bg-tactical-grid flex flex-col justify-between px-6 py-9">
-      <div className="max-w-5xl w-full mx-auto my-auto space-y-7">
-        {/* Brand Header */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
-          <div className="space-y-2.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 text-xs font-medium">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              单文件离线应急响应工作台 · AD 域 + 多机主机取证 + 案情故事板
-            </div>
-            <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-cyan-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-                <Network className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <h1 className="text-3xl font-bold tracking-tight text-white">
-                  BloodDog IR
-                </h1>
-                <p className="text-slate-400 text-sm">
-                  离线可视化安全评估与多源应急取证分析平台（零服务端 · 双击即用）
-                </p>
-              </div>
-            </div>
+    <div className="min-h-screen flex flex-col justify-between bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {/* Minimal Translucent Top Bar */}
+      <header className="h-14 sticky top-0 z-20 apple-glass-bar px-6 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-white shadow-sm"
+            style={{ background: 'linear-gradient(135deg, #007AFF 0%, #5856D6 100%)' }}
+          >
+            <Network className="w-4 h-4" />
+          </div>
+          <span className="text-[15px] font-semibold tracking-tight">BloodDog</span>
+          <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] font-medium">
+            IR Workbench
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onOpenToolbox}
+            className="apple-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
+          >
+            <Wrench className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            应急工具箱
+          </button>
+          <button
+            onClick={onToggleTheme}
+            className="apple-btn-secondary p-2 inline-flex items-center justify-center"
+            title={theme === 'light' ? '切换深色模式' : '切换浅色模式'}
+          >
+            {theme === 'light' ? (
+              <Moon className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            ) : (
+              <Sun className="w-3.5 h-3.5 text-[var(--amber)]" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-4xl w-full mx-auto px-6 py-12 my-auto space-y-8">
+        {/* Hero */}
+        <div className="text-center space-y-4">
+          <div
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium"
+            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            <Lock className="w-3 h-3" />
+            纯浏览器离线计算 · 数据绝不上传 · 双击即用
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={onOpenToolbox}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 text-amber-400" />
-              离线解码 / 速查箱
-            </button>
+          <h1 className="text-4xl sm:text-[42px] font-semibold tracking-tight text-[var(--text-primary)] leading-[1.15]">
+            清晰洞察每一条权限与入侵路径
+          </h1>
+          <p className="text-[15px] text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed">
+            支持 AD 域身份安全评估、Linux / Windows / macOS 多机应急取证与案情溯源报告。
+            将只读采集文件拖入下方，即可在本地展开可视化分析。
+          </p>
+
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <button
               onClick={onLoadFullDemo}
               disabled={loading}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm transition shadow-lg shadow-cyan-500/25 cursor-pointer disabled:opacity-50"
+              className="apple-btn-primary px-5 py-2.5 text-[13px] inline-flex items-center gap-2 shadow-sm disabled:opacity-50"
             >
-              <Play className="w-4 h-4 fill-current" />
-              全场景联合演练 (AD + 3台主机)
+              <Play className="w-3.5 h-3.5 fill-current" />
+              全场景联合演练（AD 域 + 3 台主机）
+            </button>
+            <button
+              onClick={onLoadAdDemo}
+              disabled={loading}
+              className="apple-btn-secondary px-4 py-2.5 text-[13px] inline-flex items-center gap-1.5"
+            >
+              <Network className="w-3.5 h-3.5 text-[var(--accent)]" />
+              仅体验 AD 域
+            </button>
+            <button
+              onClick={onLoadHostDemo}
+              disabled={loading}
+              className="apple-btn-secondary px-4 py-2.5 text-[13px] inline-flex items-center gap-1.5"
+            >
+              <Server className="w-3.5 h-3.5 text-[var(--green)]" />
+              仅体验多机取证
+            </button>
+            <button
+              onClick={onOpenArtifactAnalyzer}
+              disabled={loading}
+              className="apple-btn-secondary px-4 py-2.5 text-[13px] inline-flex items-center gap-1.5"
+            >
+              <FileSearch className="w-3.5 h-3.5 text-[var(--purple)]" />
+              文件与载荷万能分析
             </button>
           </div>
         </div>
 
-        {/* Main Universal Evidence Dropzone */}
+        {/* Clean Apple Dropzone Card */}
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -135,137 +194,117 @@ export function UploadLanding({
             handleFiles(e.dataTransfer.files);
           }}
           onClick={() => inputRef.current?.click()}
-          className={`panel-card rounded-2xl p-10 text-center cursor-pointer transition-all duration-200 border-2 border-dashed ${
-            dragging
-              ? 'border-cyan-400 bg-cyan-500/10 scale-[1.005]'
-              : 'border-slate-700/80 hover:border-cyan-500/60 hover:bg-slate-900/60'
-          }`}
+          className="apple-card rounded-2xl p-10 text-center cursor-pointer transition-all duration-200"
+          style={{
+            borderWidth: '1.5px',
+            borderStyle: 'dashed',
+            borderColor: dragging ? 'var(--accent)' : 'var(--border-strong)',
+            backgroundColor: dragging ? 'var(--accent-soft)' : 'var(--bg-surface)',
+          }}
         >
           <input
             ref={inputRef}
             type="file"
             multiple
-            accept=".zip,.json,.gz,.json.gz"
             className="hidden"
             onChange={(e) => handleFiles(e.target.files)}
           />
 
-          <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-slate-800/90 border border-slate-700 flex items-center justify-center text-cyan-400">
-            <FileUp className="w-8 h-8" />
+          <div
+            className="w-12 h-12 mx-auto mb-4 rounded-2xl flex items-center justify-center"
+            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            <FileUp className="w-6 h-6" />
           </div>
 
-          <h2 className="text-xl font-semibold text-white mb-2">
-            {loading ? '正在本地解压并自动识别证据类型...' : '拖入任意取证包 / 快照文件（支持一次多选）'}
+          <h2 className="text-[17px] font-semibold text-[var(--text-primary)] mb-1.5">
+            {loading ? '正在本地解析文件...' : '拖入任意证据包、二进制程序或脚本文件'}
           </h2>
-          <p className="text-slate-400 text-sm max-w-2xl mx-auto mb-5">
-            自动识别{' '}
-            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300">AD 域快照 (.json.gz)</code>
-            、{' '}
-            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">Linux / Windows / macOS 主机应急包 (.zip)</code>
-            ，支持同时拖入多台主机自动触发「多机稀有度对比 (Stacking)」。所有计算 100% 在本地浏览器内存完成，数据绝不外传。
+          <p className="text-[13px] text-[var(--text-secondary)] max-w-xl mx-auto leading-relaxed">
+            智能识别 AD 快照（<code className="px-1.5 py-0.5 rounded bg-[var(--bg-code)] text-[var(--text-primary)] text-xs">.json.gz</code>）、主机取证包（<code className="px-1.5 py-0.5 rounded bg-[var(--bg-code)] text-[var(--text-primary)] text-xs">.zip</code>）以及任意 Windows PE / Linux ELF / macOS Mach-O / PDF / 脚本文件并自动分流解析。
           </p>
 
-          <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onLoadAdDemo();
-              }}
-              className="px-3 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer inline-flex items-center gap-1.5"
-            >
-              <Network className="w-3.5 h-3.5 text-cyan-400" />
-              仅体验 AD 域安全演练
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onLoadHostDemo();
-              }}
-              className="px-3 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer inline-flex items-center gap-1.5"
-            >
-              <Server className="w-3.5 h-3.5 text-emerald-400" />
-              仅体验 3 台主机多机应急演练
-            </button>
-          </div>
-
           {error && (
-            <div className="mt-5 max-w-xl mx-auto px-4 py-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-sm text-left">
-              <strong>解析失败：</strong> {error}
+            <div
+              className="mt-5 max-w-xl mx-auto px-4 py-3 rounded-xl text-xs text-left"
+              style={{
+                backgroundColor: 'var(--red-soft)',
+                color: 'var(--red)',
+                border: '1px solid var(--red-border)',
+              }}
+            >
+              <strong>无法解析：</strong> {error}
             </div>
           )}
         </div>
 
-        {/* Single-File Collector Quick Reference */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2 panel-card rounded-xl p-5 space-y-3">
+        {/* Single-File Collectors & Highlights */}
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+          <div className="lg:col-span-3 apple-card rounded-2xl p-5 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-                <Terminal className="w-4 h-4 text-cyan-400" />
-                单文件零门槛采集器（发给运维直接跑）
+              <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                <Terminal className="w-4 h-4 text-[var(--accent)]" />
+                单文件零依赖采集脚本
               </div>
-              <div className="flex items-center gap-1">
+              <div className="apple-segmented">
                 {COLLECTOR_TABS.map((t) => (
                   <button
                     key={t.id}
                     type="button"
+                    data-active={activeTab === t.id}
                     onClick={() => setActiveTab(t.id)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer transition ${
-                      activeTab === t.id
-                        ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                        : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
-                    }`}
+                    className="apple-segmented-item px-2.5 py-1 text-[11px]"
                   >
                     {t.label}
                   </button>
                 ))}
               </div>
             </div>
+
             <div className="relative">
-              <pre className="p-3.5 pr-20 rounded-lg bg-[#070b13] border border-slate-800 text-xs text-cyan-300 overflow-x-auto leading-relaxed">
+              <pre className="p-3.5 pr-20 rounded-xl bg-[var(--bg-code)] border border-[var(--border)] text-xs text-[var(--text-primary)] overflow-x-auto leading-relaxed">
                 <code>{currentTab.cmd}</code>
               </pre>
               <button
                 type="button"
                 onClick={handleCopy}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+                className="apple-btn-secondary absolute right-2 top-1/2 -translate-y-1/2 px-2.5 py-1 text-[11px] inline-flex items-center gap-1"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? (
+                  <Check className="w-3 h-3 text-[var(--green)]" />
+                ) : (
+                  <Copy className="w-3 h-3 text-[var(--text-secondary)]" />
+                )}
                 {copied ? '已复制' : '复制'}
               </button>
             </div>
-            <p className="text-xs text-slate-400 leading-relaxed">{currentTab.note}</p>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              {currentTab.note}
+            </p>
           </div>
 
-          <div className="panel-card rounded-xl p-5 flex flex-col justify-between space-y-3">
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-slate-200 flex items-center gap-1.5">
-                <Layers className="w-4 h-4 text-amber-400" />
-                一体化应急分析能力
-              </h3>
-              <ul className="text-xs text-slate-400 space-y-1.5">
-                <li className="flex items-center gap-1.5">
-                  <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
-                  100% 本地离线，支持直接双击打开
-                </li>
-                <li className="flex items-center gap-1.5">
-                  <Shield className="w-3 h-3 text-cyan-400 shrink-0" />
-                  AD 权限路径 + 双快照基线 Diff
-                </li>
-                <li>• 主机进程树、外联拓扑、持久化与时间线</li>
-                <li>• 多机批量稀有度对比 (Stacking) + 案情报告</li>
+          <div className="lg:col-span-2 apple-card rounded-2xl p-5 flex flex-col justify-between space-y-4">
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                <Shield className="w-4 h-4 text-[var(--green)]" />
+                核心分析能力
+              </div>
+              <ul className="text-xs text-[var(--text-secondary)] space-y-2 leading-relaxed">
+                <li>• AD 全局纵览、Tier-0 提权图谱与双快照基线 Diff</li>
+                <li>• 跨平台主机进程树、网络外联图与多机稀有度对比</li>
+                <li>• 全平台 PE / ELF / Mach-O 二进制签名解析与脚本解混淆</li>
+                <li>• 100% 离线本地运行，CSP 严格阻断一切外发网络请求</li>
               </ul>
             </div>
-            <div className="text-[11px] text-slate-500 pt-2 border-t border-slate-800/80">
-              内置 PowerShell -enc 解码 & 跨证据 IOC 反查
+            <div className="text-[11px] text-[var(--text-tertiary)] pt-3 border-t border-[var(--border)]">
+              所有文件解析均在浏览器本地完成
             </div>
           </div>
         </div>
-      </div>
+      </main>
 
-      <footer className="max-w-5xl w-full mx-auto pt-5 text-center text-xs text-slate-500">
-        BloodDog IR Workbench — 仅用于授权的安全风险评估、应急响应取证与防御加固
+      <footer className="py-5 text-center text-xs text-[var(--text-tertiary)]">
+        BloodDog IR — 仅用于授权的安全评估、资产治理与应急响应调查
       </footer>
     </div>
   );

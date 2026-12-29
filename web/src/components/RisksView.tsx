@@ -53,9 +53,7 @@ export function RisksView({
   }, [initialSeverity]);
 
   useEffect(() => {
-    if (initialFindingId) {
-      setSelectedId(initialFindingId);
-    }
+    if (initialFindingId) setSelectedId(initialFindingId);
   }, [initialFindingId]);
 
   const filtered = useMemo(() => {
@@ -75,45 +73,37 @@ export function RisksView({
     filtered.find((f) => f.id === selectedId) || filtered[0] || null;
 
   return (
-    <div className="h-[calc(100vh-102px)] flex flex-col overflow-hidden">
-      {/* Filter Toolbar */}
-      <div className="px-6 py-3.5 border-b border-slate-800/80 bg-[#0b1120] flex flex-wrap items-center gap-3">
+    <div className="h-[calc(100vh-100px)] flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
+      {/* Clean Filter Toolbar */}
+      <div className="px-6 py-3 border-b border-[var(--border)] bg-[var(--bg-surface)] flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[220px] max-w-sm">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-[var(--text-tertiary)] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索风险标题、规则编号 (如 BD-001)..."
-            className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700/80 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+            placeholder="搜索风险标题或规则编号 (如 BD-001)..."
+            className="apple-input w-full pl-8 pr-3 py-1.5 text-xs"
           />
         </div>
 
-        {/* Severity pills */}
-        <div className="flex items-center gap-1.5">
-          {(['all', 'critical', 'high', 'medium', 'low'] as const).map((sev) => {
-            const active = severityFilter === sev;
-            return (
-              <button
-                key={sev}
-                onClick={() => setSeverityFilter(sev)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer border ${
-                  active
-                    ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
-                    : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
-                }`}
-              >
-                {sev === 'all' ? `全部 (${findings.length})` : SEVERITY_META[sev].label}
-              </button>
-            );
-          })}
+        <div className="apple-segmented">
+          {(['all', 'critical', 'high', 'medium', 'low'] as const).map((sev) => (
+            <button
+              key={sev}
+              data-active={severityFilter === sev}
+              onClick={() => setSeverityFilter(sev)}
+              className="apple-segmented-item px-2.5 py-1 text-xs"
+            >
+              {sev === 'all' ? `全部 (${findings.length})` : SEVERITY_META[sev].label}
+            </button>
+          ))}
         </div>
 
-        {/* Category select */}
         <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value as RiskCategory | 'all')}
-          className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700/80 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+          className="apple-input px-3 py-1.5 text-xs"
         >
           <option value="all">全部风险分类</option>
           {(Object.keys(CATEGORY_LABELS) as RiskCategory[]).map((cat) => (
@@ -124,12 +114,12 @@ export function RisksView({
         </select>
       </div>
 
-      {/* Master-Detail Split */}
+      {/* macOS Mail Style Master-Detail */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
         {/* Left List */}
-        <div className="lg:col-span-5 xl:col-span-4 border-r border-slate-800/80 overflow-y-auto divide-y divide-slate-800/60 bg-[#0a101d]">
+        <div className="lg:col-span-5 xl:col-span-4 border-r border-[var(--border)] overflow-y-auto p-3 space-y-1.5 bg-[var(--bg-surface-alt)]">
           {filtered.length === 0 ? (
-            <div className="p-10 text-center text-slate-500 text-sm">
+            <div className="p-10 text-center text-[var(--text-tertiary)] text-xs">
               没有匹配筛选条件的风险项。
             </div>
           ) : (
@@ -139,31 +129,32 @@ export function RisksView({
                 <button
                   key={f.id}
                   onClick={() => setSelectedId(f.id)}
-                  className={`w-full text-left p-4 transition cursor-pointer border-l-2 ${
-                    selected
-                      ? 'bg-slate-800/70 border-l-cyan-400'
-                      : 'border-l-transparent hover:bg-slate-900/70'
-                  }`}
+                  className="w-full text-left p-3.5 rounded-xl transition cursor-pointer border"
+                  style={{
+                    backgroundColor: selected ? 'var(--bg-surface)' : 'transparent',
+                    borderColor: selected ? 'var(--accent-border)' : 'transparent',
+                    boxShadow: selected ? 'var(--shadow-card)' : 'none',
+                  }}
                 >
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <div className="flex items-center gap-2">
                       <SeverityBadge severity={f.severity} />
-                      <span className="font-mono text-[11px] text-slate-500">
+                      <span className="font-mono text-[11px] text-[var(--text-tertiary)]">
                         {f.ruleId}
                       </span>
                     </div>
-                    <span className="text-[11px] text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
+                    <span className="text-[11px] text-[var(--text-secondary)]">
                       {CATEGORY_LABELS[f.category]}
                     </span>
                   </div>
-                  <div className="text-sm font-medium text-slate-100 leading-snug">
+                  <div className="text-[13px] font-semibold text-[var(--text-primary)] leading-snug">
                     {f.title}
                   </div>
-                  <div className="text-xs text-slate-400 mt-1 line-clamp-2">
+                  <div className="text-xs text-[var(--text-secondary)] mt-1 line-clamp-2">
                     {f.summary}
                   </div>
-                  <div className="mt-2 text-[11px] text-slate-500">
-                    关联对象：{f.affectedNodeIds.length} 个
+                  <div className="mt-2 text-[11px] text-[var(--text-tertiary)]">
+                    关联对象 {f.affectedNodeIds.length} 个
                     {f.paths ? ` · ${f.paths.length} 条链路` : ''}
                   </div>
                 </button>
@@ -172,29 +163,28 @@ export function RisksView({
           )}
         </div>
 
-        {/* Right Detail Panel */}
-        <div className="lg:col-span-7 xl:col-span-8 overflow-y-auto p-6 space-y-6 bg-[#090d16]">
+        {/* Right Detail Canvas */}
+        <div className="lg:col-span-7 xl:col-span-8 overflow-y-auto p-6 space-y-5 bg-[var(--bg-canvas)]">
           {!activeFinding ? (
-            <div className="h-full flex flex-col items-center justify-center text-slate-500 gap-2">
-              <CheckCircle2 className="w-10 h-10 text-emerald-500/60" />
-              <p className="text-sm">选择左侧任意风险项查看详细分析与修复建议</p>
+            <div className="h-full flex flex-col items-center justify-center text-[var(--text-tertiary)] gap-2">
+              <CheckCircle2 className="w-10 h-10 text-[var(--green-solid)] opacity-60" />
+              <p className="text-sm">选择左侧任意风险项查看详情</p>
             </div>
           ) : (
             <>
-              {/* Header */}
-              <div className="panel-card rounded-2xl p-6 space-y-4">
+              <div className="apple-card rounded-2xl p-6 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 flex-wrap">
                       <SeverityBadge severity={activeFinding.severity} />
-                      <span className="font-mono text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                      <span className="font-mono text-xs px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
                         {activeFinding.ruleId}
                       </span>
-                      <span className="text-xs text-slate-400">
+                      <span className="text-xs text-[var(--text-secondary)]">
                         {CATEGORY_LABELS[activeFinding.category]}
                       </span>
                     </div>
-                    <h2 className="text-xl font-bold text-white">
+                    <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
                       {activeFinding.title}
                     </h2>
                   </div>
@@ -203,9 +193,9 @@ export function RisksView({
                     {onPinFinding && (
                       <button
                         onClick={() => onPinFinding(activeFinding)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 font-medium text-xs transition cursor-pointer"
+                        className="apple-btn-secondary px-3 py-2 text-xs inline-flex items-center gap-1.5"
                       >
-                        <Pin className="w-3.5 h-3.5" />
+                        <Pin className="w-3.5 h-3.5 text-[var(--accent)]" />
                         钉到案情线
                       </button>
                     )}
@@ -219,36 +209,47 @@ export function RisksView({
                           label: `${activeFinding.ruleId}: ${activeFinding.title}`,
                         })
                       }
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs transition shadow-lg shadow-cyan-500/20 cursor-pointer"
+                      className="apple-btn-primary px-4 py-2 text-xs inline-flex items-center gap-1.5"
                     >
-                      <Network className="w-4 h-4" />
-                      在关系图谱中查看全部关联
+                      <Network className="w-3.5 h-3.5" />
+                      在关系图谱查看
                     </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                  <div className="rounded-xl bg-slate-900/75 border border-slate-800 p-4 space-y-1.5">
-                    <div className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                      <ShieldAlert className="w-3.5 h-3.5 text-cyan-400" />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                  <div className="rounded-xl bg-[var(--bg-surface-alt)] border border-[var(--border)] p-4 space-y-1.5">
+                    <div className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                      <ShieldAlert className="w-3.5 h-3.5 text-[var(--accent)]" />
                       检测发现
                     </div>
-                    <p className="text-xs text-slate-300 leading-relaxed">
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                       {activeFinding.summary}
                     </p>
                   </div>
-                  <div className="rounded-xl bg-rose-950/25 border border-rose-500/25 p-4 space-y-1.5">
-                    <div className="text-xs font-semibold text-rose-300">安全影响</div>
-                    <p className="text-xs text-slate-300 leading-relaxed">
+                  <div
+                    className="rounded-xl p-4 space-y-1.5"
+                    style={{
+                      backgroundColor: 'var(--red-soft)',
+                      border: '1px solid var(--red-border)',
+                    }}
+                  >
+                    <div className="text-xs font-semibold" style={{ color: 'var(--red)' }}>
+                      安全影响
+                    </div>
+                    <p className="text-xs text-[var(--text-primary)] leading-relaxed">
                       {activeFinding.impact}
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Remediation Checklist */}
-              <div className="panel-card rounded-2xl p-5 space-y-3">
-                <h3 className="text-sm font-semibold text-emerald-300 flex items-center gap-2">
+              {/* Remediation */}
+              <div className="apple-card rounded-2xl p-6 space-y-3">
+                <h3
+                  className="text-sm font-semibold flex items-center gap-2"
+                  style={{ color: 'var(--green)' }}
+                >
                   <Wrench className="w-4 h-4" />
                   防御加固与修复建议
                 </h3>
@@ -256,9 +257,12 @@ export function RisksView({
                   {activeFinding.remediation.map((step, i) => (
                     <li
                       key={i}
-                      className="flex items-start gap-2.5 text-xs text-slate-200 bg-slate-900/70 border border-slate-800/80 rounded-xl p-3 leading-relaxed"
+                      className="flex items-start gap-3 text-xs text-[var(--text-primary)] bg-[var(--bg-surface-alt)] border border-[var(--border)] rounded-xl p-3.5 leading-relaxed"
                     >
-                      <span className="w-5 h-5 rounded-full bg-emerald-500/15 text-emerald-300 font-mono text-[11px] flex items-center justify-center shrink-0 mt-0.5">
+                      <span
+                        className="w-5 h-5 rounded-full font-mono text-[11px] font-semibold flex items-center justify-center shrink-0 mt-0.5"
+                        style={{ backgroundColor: 'var(--green-soft)', color: 'var(--green)' }}
+                      >
                         {i + 1}
                       </span>
                       <span>{step}</span>
@@ -267,20 +271,20 @@ export function RisksView({
                 </ul>
               </div>
 
-              {/* Escalation Paths (if present) */}
+              {/* Paths */}
               {activeFinding.paths && activeFinding.paths.length > 0 && (
-                <div className="panel-card rounded-2xl p-5 space-y-3">
-                  <h3 className="text-sm font-semibold text-white">
+                <div className="apple-card rounded-2xl p-6 space-y-3">
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                     提权链路明细 ({activeFinding.paths.length} 条)
                   </h3>
-                  <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                     {activeFinding.paths.map((p) => {
                       const src = engine.getNode(p.sourceId);
                       const dst = engine.getNode(p.targetId);
                       return (
                         <div
                           key={p.id}
-                          className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          className="p-3.5 rounded-xl bg-[var(--bg-surface-alt)] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                         >
                           <div className="flex flex-wrap items-center gap-1.5 text-xs">
                             {p.nodeIds.map((nid, idx) => {
@@ -290,16 +294,23 @@ export function RisksView({
                                 <React.Fragment key={`${p.id}_${nid}_${idx}`}>
                                   <button
                                     onClick={() => onInspectNode(nid)}
-                                    className={`px-2 py-0.5 rounded font-medium cursor-pointer transition ${
+                                    className="px-2.5 py-0.5 rounded-md font-medium cursor-pointer transition"
+                                    style={
                                       node?.tier0
-                                        ? 'bg-amber-500/20 text-amber-200 border border-amber-500/35'
-                                        : 'bg-slate-800 text-cyan-200 hover:bg-slate-700'
-                                    }`}
+                                        ? {
+                                            backgroundColor: 'var(--orange-soft)',
+                                            color: 'var(--orange)',
+                                          }
+                                        : {
+                                            backgroundColor: 'var(--accent-soft)',
+                                            color: 'var(--accent)',
+                                          }
+                                    }
                                   >
                                     {shortNodeName(node)}
                                   </button>
                                   {edge && (
-                                    <span className="font-mono text-[11px] text-rose-400">
+                                    <span className="font-mono text-[11px] text-[var(--red)]">
                                       —[{edge.type}]→
                                     </span>
                                   )}
@@ -316,9 +327,9 @@ export function RisksView({
                                 label: `提权路径：${shortNodeName(src)} → ${shortNodeName(dst)}`,
                               })
                             }
-                            className="shrink-0 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-xs cursor-pointer"
+                            className="shrink-0 apple-btn-secondary px-2.5 py-1 text-xs"
                           >
-                            高亮该路径
+                            高亮路径
                           </button>
                         </div>
                       );
@@ -327,67 +338,73 @@ export function RisksView({
                 </div>
               )}
 
-              {/* Affected Nodes Table */}
-              <div className="panel-card rounded-2xl p-5 space-y-3">
-                <h3 className="text-sm font-semibold text-white">
-                  关联受影响资产 ({activeFinding.affectedNodeIds.length})
+              {/* Affected Assets */}
+              <div className="apple-card rounded-2xl p-6 space-y-3">
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                  受影响资产 ({activeFinding.affectedNodeIds.length})
                 </h3>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
-                    <thead className="text-slate-400 border-b border-slate-800">
+                    <thead className="text-[var(--text-tertiary)] border-b border-[var(--border)]">
                       <tr>
-                        <th className="py-2 pr-3 font-medium">对象名称</th>
-                        <th className="py-2 px-3 font-medium">类型</th>
-                        <th className="py-2 px-3 font-medium">状态</th>
-                        <th className="py-2 px-3 font-medium">描述 / 关键特征</th>
-                        <th className="py-2 pl-3 font-medium text-right">操作</th>
+                        <th className="py-2.5 pr-3 font-medium">对象名称</th>
+                        <th className="py-2.5 px-3 font-medium">类型</th>
+                        <th className="py-2.5 px-3 font-medium">状态</th>
+                        <th className="py-2.5 px-3 font-medium">描述 / 特征</th>
+                        <th className="py-2.5 pl-3 font-medium text-right">操作</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/60">
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
                       {activeFinding.affectedNodeIds.map((nid) => {
                         const node = engine.getNode(nid);
                         if (!node) return null;
                         return (
-                          <tr key={nid} className="hover:bg-slate-800/40">
-                            <td className="py-2.5 pr-3 font-medium text-slate-100">
+                          <tr key={nid} className="hover:bg-[var(--bg-hover)]">
+                            <td className="py-3 pr-3 font-medium text-[var(--text-primary)]">
                               <button
                                 onClick={() => onInspectNode(nid)}
-                                className="hover:text-cyan-300 cursor-pointer text-left"
+                                className="hover:text-[var(--accent)] cursor-pointer text-left"
                               >
                                 {node.name}
                               </button>
                               {node.tier0 && (
-                                <span className="ml-2 px-1.5 py-0.5 text-[10px] rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                <span
+                                  className="ml-2 px-1.5 py-0.5 text-[10px] font-semibold rounded-full"
+                                  style={{
+                                    backgroundColor: 'var(--amber-soft)',
+                                    color: 'var(--amber)',
+                                  }}
+                                >
                                   Tier-0
                                 </span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3">
+                            <td className="py-3 px-3">
                               <NodeTypeBadge node={node} />
                             </td>
-                            <td className="py-2.5 px-3">
+                            <td className="py-3 px-3">
                               <span
-                                className={
-                                  node.enabled ? 'text-emerald-400' : 'text-slate-500'
-                                }
+                                style={{
+                                  color: node.enabled ? 'var(--green)' : 'var(--text-tertiary)',
+                                }}
                               >
                                 {node.enabled ? '启用' : '已禁用'}
                               </span>
                             </td>
-                            <td className="py-2.5 px-3 text-slate-400 max-w-xs truncate">
+                            <td className="py-3 px-3 text-[var(--text-secondary)] max-w-xs truncate">
                               {node.properties.description ||
                                 node.properties.operatingSystem ||
                                 node.distinguishedName ||
-                                '-'}
+                                '—'}
                             </td>
-                            <td className="py-2.5 pl-3 text-right">
+                            <td className="py-3 pl-3 text-right">
                               <button
                                 onClick={() =>
                                   onFocusGraph({ mode: 'node', nodeId: node.id })
                                 }
-                                className="px-2 py-1 rounded bg-slate-800 hover:bg-cyan-500/20 text-cyan-300 cursor-pointer"
+                                className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
                               >
-                                图谱定位
+                                定位
                               </button>
                             </td>
                           </tr>

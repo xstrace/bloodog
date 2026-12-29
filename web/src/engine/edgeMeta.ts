@@ -16,7 +16,7 @@ const DEFAULT_EDGE_META: EdgeMeta = {
   label: '关联关系',
   category: 'structure',
   severity: 'info',
-  color: '#64748b',
+  color: '#8e8e93',
   description: 'Active Directory 对象间的目录关系。',
   remediation: '核查该对象关联是否符合最小权限原则。',
   isControlEdge: false,
@@ -28,7 +28,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'DCSync (域复制)',
     category: 'acl',
     severity: 'critical',
-    color: '#f43f5e',
+    color: '#ff3b30',
     description:
       '持有域根对象的 DS-Replication-Get-Changes 与 Get-Changes-All 权限，可直接模拟域控同步域内所有账户凭证哈希。',
     remediation:
@@ -40,7 +40,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'GenericAll (完全控制)',
     category: 'acl',
     severity: 'critical',
-    color: '#f43f5e',
+    color: '#ff3b30',
     description:
       '对目标对象拥有完全控制权，可修改密码、添加组成员、修改 ACL、写入 SPN 或修改 GPO 配置。',
     remediation:
@@ -52,7 +52,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'WriteDacl (修改权限)',
     category: 'acl',
     severity: 'critical',
-    color: '#fb7185',
+    color: '#ff453a',
     description:
       '允许修改目标对象的 DACL 访问控制列表，可将自身添加为完全控制 (GenericAll) 主体。',
     remediation:
@@ -64,7 +64,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'WriteOwner (修改所有者)',
     category: 'acl',
     severity: 'critical',
-    color: '#fb7185',
+    color: '#ff453a',
     description:
       '允许更改目标对象的所有者 (Owner)，成为所有者后将隐式获得修改该对象 DACL 的能力。',
     remediation:
@@ -76,7 +76,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'Owns (对象所有者)',
     category: 'acl',
     severity: 'high',
-    color: '#f97316',
+    color: '#ff9500',
     description:
       '作为目标 AD 对象的所有者，默认有权修改该对象的 DACL 从而授予自己完全控制权。',
     remediation:
@@ -88,7 +88,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'AllExtendedRights (全部扩展权限)',
     category: 'acl',
     severity: 'critical',
-    color: '#f43f5e',
+    color: '#ff3b30',
     description:
       '包含所有扩展控制权（对用户包含强制改密，对域包含域复制，对计算机可能包含 LAPS 读取）。',
     remediation:
@@ -100,7 +100,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'GenericWrite (写入属性)',
     category: 'acl',
     severity: 'high',
-    color: '#f97316',
+    color: '#ff9500',
     description:
       '允许修改目标对象的非受保护属性（对用户可写 SPN/登录脚本，对组可改成员，对 GPO 可改策略内容）。',
     remediation:
@@ -112,7 +112,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'WriteMembers (修改组成员)',
     category: 'acl',
     severity: 'high',
-    color: '#f97316',
+    color: '#ff9500',
     description:
       '允许向目标安全组添加或移除成员，若目标为高权限组则可直接导致权限提升。',
     remediation:
@@ -124,7 +124,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'AddSelf (自助加组)',
     category: 'acl',
     severity: 'high',
-    color: '#f97316',
+    color: '#ff9500',
     description: '允许主体将自身直接加入到目标安全组中。',
     remediation: '取消非公开自助群组的 Self-Write member 权限。',
     isControlEdge: true,
@@ -134,7 +134,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'ForceChangePassword (强制改密)',
     category: 'acl',
     severity: 'high',
-    color: '#f97316',
+    color: '#ff9500',
     description:
       '无需知道原密码即可强制重置目标用户的密码，从而接管该账号身份。',
     remediation:
@@ -157,7 +157,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'WriteKeyCredentialLink (影子凭证)',
     category: 'acl',
     severity: 'high',
-    color: '#f43f5e',
+    color: '#ff3b30',
     description:
       '允许修改 msDS-KeyCredentialLink 属性，可注入公钥凭证 (Shadow Credentials) 通过 PKINIT 接管目标身份。',
     remediation:
@@ -169,7 +169,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'WriteAllowedToAct (配置 RBCD)',
     category: 'acl',
     severity: 'high',
-    color: '#f97316',
+    color: '#ff9500',
     description:
       '允许修改目标主机的 msDS-AllowedToActOnBehalfOfOtherIdentity 属性，从而配置基于资源的约束委派。',
     remediation:
@@ -181,7 +181,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'WriteGPLink (修改 GPO 链接)',
     category: 'acl',
     severity: 'high',
-    color: '#f97316',
+    color: '#ff9500',
     description:
       '允许向目标 OU 或域根链接新的组策略对象，从而间接控制该容器下的所有用户与计算机。',
     remediation: '仅允许 Tier-0 域管理员管理核心 OU 与域根的 gPLink 属性。',
@@ -192,7 +192,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'ReadLAPSPassword (读取 LAPS 密码)',
     category: 'acl',
     severity: 'medium',
-    color: '#eab308',
+    color: '#d97706',
     description:
       '允许读取目标主机由 LAPS 托管的本地管理员明文密码，可获取该主机的本地管理员权限。',
     remediation:
@@ -204,7 +204,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'AllowedToDelegate (约束委派)',
     category: 'delegation',
     severity: 'high',
-    color: '#fb923c',
+    color: '#ff9500',
     description:
       '源主体被允许代表其他域用户向目标主体的指定 SPN 服务发起 Kerberos 委派认证。',
     remediation:
@@ -216,7 +216,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'AllowedToAct (RBCD 委派)',
     category: 'delegation',
     severity: 'high',
-    color: '#fb923c',
+    color: '#ff9500',
     description:
       '目标主机配置了基于资源的约束委派 (RBCD)，信任源主体代表用户向自己发起身份委派。',
     remediation:
@@ -228,7 +228,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'MemberOf (组成员)',
     category: 'membership',
     severity: 'info',
-    color: '#38bdf8',
+    color: '#007aff',
     description: '主体属于目标安全组，将继承该安全组拥有的全部目录权限与角色。',
     remediation: '定期清理冗余嵌套组成员，遵循角色最小权限与分级管理 (Tiering)。',
     isControlEdge: true,
@@ -238,7 +238,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'GPLink (策略应用)',
     category: 'structure',
     severity: 'info',
-    color: '#ec4899',
+    color: '#ff2d55',
     description: '组策略对象 (GPO) 已链接到目标域或 OU，其配置将生效于容器内的对象。',
     remediation: '确保影响 Tier-0 资产或域控的 GPO 权限严格收敛至域管理员。',
     isControlEdge: true,
@@ -248,7 +248,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'Contains (包含)',
     category: 'structure',
     severity: 'info',
-    color: '#34d399',
+    color: '#34c759',
     description: '域或 OU 容器包含该下级对象，链接至上级容器的 GPO 与可继承 ACL 会向下传递。',
     remediation: '合理规划 Tier-0 / Tier-1 / Tier-2 独立 OU 结构，避免混放高危与普通资产。',
     isControlEdge: false,
@@ -258,7 +258,7 @@ export const EDGE_METADATA: Record<string, EdgeMeta> = {
     label: 'Trusts (域信任)',
     category: 'trust',
     severity: 'info',
-    color: '#14b8a6',
+    color: '#30b0c7',
     description: '域之间存在信任关系，允许跨域身份认证或资源访问。',
     remediation: '对外部域/跨林信任启用 SID Filtering、Selective Authentication 并禁用 TGT 委派。',
     isControlEdge: false,

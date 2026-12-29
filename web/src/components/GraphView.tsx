@@ -25,7 +25,7 @@ import type {
 } from '../types/snapshot';
 import type { ADGraphEngine } from '../engine/graphEngine';
 import { getEdgeMeta, isDangerousAclEdge, isDelegationEdge } from '../engine/edgeMeta';
-import { NODE_STYLE_META, shortNodeName } from './uiTheme';
+import { getGraphPalette, NODE_STYLE_META, shortNodeName, type ThemeMode } from './uiTheme';
 import { NodeInspector } from './NodeInspector';
 
 // Register dagre hierarchical layout once
@@ -99,6 +99,7 @@ interface EdgeFilters {
 }
 
 interface GraphViewProps {
+  theme: ThemeMode;
   engine: ADGraphEngine;
   nodeRiskMap: Map<string, RiskFinding[]>;
   focusRequest: GraphFocusRequest | null;
@@ -137,10 +138,10 @@ function NodePickerInput({
           setOpen(true);
         }}
         placeholder={placeholder}
-        className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700/80 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+        className="apple-input w-full px-3 py-1.5 text-xs"
       />
       {open && results.length > 0 && (
-        <div className="absolute left-0 right-0 top-full mt-1 z-40 max-h-56 overflow-y-auto rounded-xl bg-[#0e1628] border border-slate-700 shadow-2xl divide-y divide-slate-800/70">
+        <div className="absolute left-0 right-0 top-full mt-1 z-40 max-h-56 overflow-y-auto rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl divide-y divide-[var(--border-subtle)]">
           {results.map((n) => (
             <button
               key={n.id}
@@ -150,14 +151,14 @@ function NodePickerInput({
                 setQuery(shortNodeName(n));
                 setOpen(false);
               }}
-              className="w-full px-3 py-2 text-left hover:bg-slate-800 flex items-center justify-between gap-2 text-xs cursor-pointer"
+              className="w-full px-3 py-2 text-left hover:bg-[var(--bg-hover)] flex items-center justify-between gap-2 text-xs cursor-pointer"
             >
-              <span className="text-slate-100 truncate">{n.name}</span>
+              <span className="text-[var(--text-primary)] truncate">{n.name}</span>
               <span
-                className="text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                className="text-[10px] px-1.5 py-0.5 rounded-full shrink-0 font-medium"
                 style={{
-                  backgroundColor: `${NODE_STYLE_META[n.type].color}22`,
-                  color: NODE_STYLE_META[n.type].color,
+                  backgroundColor: NODE_STYLE_META[n.type].softVar,
+                  color: NODE_STYLE_META[n.type].textVar,
                 }}
               >
                 {n.type}
@@ -171,6 +172,7 @@ function NodePickerInput({
 }
 
 export function GraphView({
+  theme,
   engine,
   nodeRiskMap,
   focusRequest,
@@ -475,149 +477,149 @@ export function GraphView({
     return elements;
   }, [engine, visibleNodeIds, visibleEdgeIds, edgeFilters, nodeRiskMap]);
 
-  // Build Cytoscape stylesheet
-  const getStylesheet = (edgeLabelsVisible: boolean): any[] => [
-    {
-      selector: 'node',
-      style: {
-        shape: 'data(shape)',
-        width: 44,
-        height: 44,
-        'background-color': 'data(color)',
-        'background-image': 'data(icon)',
-        'background-fit': 'none',
-        'background-width': '54%',
-        'background-height': '54%',
-        'border-width': 2.5,
-        'border-color': '#0b1120',
-        label: 'data(label)',
-        color: '#e2e8f0',
-        'font-size': 11,
-        'font-weight': 600,
-        'font-family': 'Inter, PingFang SC, Microsoft YaHei, sans-serif',
-        'text-valign': 'bottom',
-        'text-halign': 'center',
-        'text-margin-y': 7,
-        'text-background-color': '#090d16',
-        'text-background-opacity': 0.85,
-        'text-background-padding': '3px',
-        'text-background-shape': 'roundrectangle',
-        'text-max-width': '130px',
-        'text-wrap': 'ellipsis',
-        'transition-property': 'opacity, border-width, border-color',
-        'transition-duration': 150,
+  // Build theme-aware Apple Freeform / macOS Graphite Cytoscape stylesheet
+  const getStylesheet = (edgeLabelsVisible: boolean, currentTheme: ThemeMode): any[] => {
+    const p = getGraphPalette(currentTheme);
+    return [
+      {
+        selector: 'node',
+        style: {
+          shape: 'data(shape)',
+          width: 44,
+          height: 44,
+          'background-color': 'data(color)',
+          'background-image': 'data(icon)',
+          'background-fit': 'none',
+          'background-width': '52%',
+          'background-height': '52%',
+          'border-width': 2.5,
+          'border-color': p.nodeBorder,
+          label: 'data(label)',
+          color: p.labelColor,
+          'font-size': 11,
+          'font-weight': 600,
+          'font-family': '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif',
+          'text-valign': 'bottom',
+          'text-halign': 'center',
+          'text-margin-y': 7,
+          'text-background-color': p.labelBg,
+          'text-background-opacity': 0.94,
+          'text-background-padding': '3px',
+          'text-background-shape': 'roundrectangle',
+          'text-max-width': '130px',
+          'text-wrap': 'ellipsis',
+          'transition-property': 'opacity, border-width, border-color',
+          'transition-duration': 150,
+        },
       },
-    },
-    {
-      selector: 'node[tier0 = "yes"]',
-      style: {
-        width: 52,
-        height: 52,
-        'border-width': 3.5,
-        'border-color': '#fbbf24',
-        'outline-width': 4,
-        'outline-color': '#fbbf24',
-        'outline-opacity': 0.25,
-        'outline-offset': 2,
+      {
+        selector: 'node[tier0 = "yes"]',
+        style: {
+          width: 52,
+          height: 52,
+          'border-width': 3.5,
+          'border-color': '#ff9500',
+          'outline-width': 4,
+          'outline-color': '#ff9500',
+          'outline-opacity': 0.24,
+          'outline-offset': 2,
+        },
       },
-    },
-    {
-      selector: 'node[riskLevel = "critical"][tier0 = "no"]',
-      style: {
-        'border-width': 3,
-        'border-color': '#f43f5e',
-        'outline-width': 3.5,
-        'outline-color': '#f43f5e',
-        'outline-opacity': 0.24,
-        'outline-offset': 2,
+      {
+        selector: 'node[riskLevel = "critical"][tier0 = "no"]',
+        style: {
+          'border-width': 3,
+          'border-color': '#ff3b30',
+          'outline-width': 3.5,
+          'outline-color': '#ff3b30',
+          'outline-opacity': 0.22,
+          'outline-offset': 2,
+        },
       },
-    },
-    {
-      selector: 'node[enabled = "no"]',
-      style: {
-        'background-opacity': 0.55,
-        'border-style': 'dashed',
-        'border-color': '#94a3b8',
+      {
+        selector: 'node[enabled = "no"]',
+        style: {
+          'background-opacity': 0.52,
+          'border-style': 'dashed',
+          'border-color': '#8e8e93',
+        },
       },
-    },
-    {
-      selector: 'edge',
-      style: {
-        width: 2,
-        'line-color': 'data(color)',
-        'target-arrow-color': 'data(color)',
-        'target-arrow-shape': 'triangle',
-        'arrow-scale': 1.05,
-        'curve-style': 'bezier',
-        opacity: 0.85,
-        label: edgeLabelsVisible ? 'data(label)' : '',
-        color: '#cbd5e1',
-        'font-size': 9.5,
-        'font-family': 'JetBrains Mono, ui-monospace, monospace',
-        'text-rotation': 'autorotate',
-        'text-background-color': '#090d16',
-        'text-background-opacity': 0.9,
-        'text-background-padding': '2.5px',
-        'text-background-shape': 'roundrectangle',
-        'text-border-width': 0.8,
-        'text-border-color': 'data(color)',
-        'text-border-opacity': 0.45,
+      {
+        selector: 'edge',
+        style: {
+          width: 2,
+          'line-color': 'data(color)',
+          'target-arrow-color': 'data(color)',
+          'target-arrow-shape': 'triangle',
+          'arrow-scale': 1.0,
+          'curve-style': 'bezier',
+          opacity: 0.88,
+          label: edgeLabelsVisible ? 'data(label)' : '',
+          color: p.edgeLabelColor,
+          'font-size': 9.5,
+          'font-family': '"SF Mono", ui-monospace, Menlo, monospace',
+          'text-rotation': 'autorotate',
+          'text-background-color': p.labelBg,
+          'text-background-opacity': 0.94,
+          'text-background-padding': '2.5px',
+          'text-background-shape': 'roundrectangle',
+          'text-border-width': 0.8,
+          'text-border-color': 'data(color)',
+          'text-border-opacity': 0.4,
+        },
       },
-    },
-    {
-      selector: 'edge[isDanger = "yes"]',
-      style: {
-        width: 2.8,
-        color: '#fda4af',
-        'font-weight': 700,
-        opacity: 0.95,
+      {
+        selector: 'edge[isDanger = "yes"]',
+        style: {
+          width: 2.6,
+          color: p.dangerLabelColor,
+          'font-weight': 700,
+          opacity: 0.96,
+        },
       },
-    },
-    {
-      selector: 'edge[category = "delegation"]',
-      style: {
-        width: 2.6,
-        'line-style': 'dashed',
-        'line-dash-pattern': [7, 4],
-        color: '#fdba74',
+      {
+        selector: 'edge[category = "delegation"]',
+        style: {
+          width: 2.4,
+          'line-style': 'dashed',
+          'line-dash-pattern': [7, 4],
+          color: '#c93400',
+        },
       },
-    },
-    {
-      selector: 'edge[category = "structure"]',
-      style: {
-        width: 1.6,
-        'line-style': 'dotted',
-        opacity: 0.72,
+      {
+        selector: 'edge[category = "structure"]',
+        style: {
+          width: 1.6,
+          'line-style': 'dotted',
+          opacity: 0.72,
+        },
       },
-    },
-    {
-      selector: 'node:selected',
-      style: {
-        'border-width': 4,
-        'border-color': '#38bdf8',
-        'outline-width': 5,
-        'outline-color': '#38bdf8',
-        'outline-opacity': 0.35,
-        'outline-offset': 3,
+      {
+        selector: 'node:selected',
+        style: {
+          'border-width': 4,
+          'border-color': '#007aff',
+          'outline-width': 5,
+          'outline-color': '#007aff',
+          'outline-opacity': 0.32,
+          'outline-offset': 3,
+        },
       },
-    },
-    {
-      selector: 'edge:selected',
-      style: {
-        width: 4,
-        opacity: 1,
-        'underlay-color': '#38bdf8',
-        'underlay-padding': 3,
-        'underlay-opacity': 0.22,
+      {
+        selector: 'edge:selected',
+        style: {
+          width: 3.6,
+          opacity: 1,
+        },
       },
-    },
-    {
-      selector: '.dimmed',
-      style: {
-        opacity: 0.16,
+      {
+        selector: '.dimmed',
+        style: {
+          opacity: 0.16,
+        },
       },
-    },
-  ];
+    ];
+  };
 
   const fitGraphCleanly = (cy: Core) => {
     if (cy.nodes().length === 0) return;
@@ -797,7 +799,7 @@ export function GraphView({
       const cy = cytoscape({
         container: containerRef.current,
         elements: cyElements,
-        style: getStylesheet(showEdgeLabels),
+        style: getStylesheet(showEdgeLabels, theme),
         minZoom: 0.2,
         maxZoom: 3,
         wheelSensitivity: 0.25,
@@ -850,12 +852,12 @@ export function GraphView({
     }
   }, [layoutName]);
 
-  // Update edge labels style without relayout
+  // Update edge labels or theme dynamically without relayout
   useEffect(() => {
     if (cyRef.current) {
-      cyRef.current.style(getStylesheet(showEdgeLabels));
+      cyRef.current.style(getStylesheet(showEdgeLabels, theme));
     }
-  }, [showEdgeLabels]);
+  }, [showEdgeLabels, theme]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -869,7 +871,7 @@ export function GraphView({
     const cy = cyRef.current;
     if (!cy) return;
     const png64 = cy.png({
-      bg: '#090d16',
+      bg: getGraphPalette(theme).exportBg,
       full: true,
       scale: 2,
     });
@@ -914,21 +916,24 @@ export function GraphView({
   const renderedEdgeCount = cyElements.filter((e) => e.group === 'edges').length;
 
   return (
-    <div className="h-[calc(100vh-102px)] flex flex-col overflow-hidden">
+    <div className="h-[calc(100vh-100px)] flex flex-col overflow-hidden">
       {/* Top Query & Preset Ribbon */}
-      <div className="px-4 py-2.5 bg-[#0b1120] border-b border-slate-800/90 flex flex-wrap items-center gap-2.5 z-20">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div
+        className="px-4 py-2.5 flex flex-wrap items-center gap-2.5 z-20"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderBottom: '1px solid var(--border)',
+        }}
+      >
+        <div className="apple-segmented flex-wrap">
           {presets.map((p) => {
             const active = activePreset === p.id;
             return (
               <button
                 key={p.id}
                 onClick={() => applyPreset(p.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer border ${
-                  active
-                    ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/45 shadow-sm shadow-cyan-500/15'
-                    : 'bg-slate-900/80 text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
-                }`}
+                data-active={active}
+                className="apple-segmented-item px-3 py-1.5 text-[12px]"
               >
                 {p.label}
               </button>
@@ -938,11 +943,20 @@ export function GraphView({
 
         <button
           onClick={() => setShowPathBar((v) => !v)}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer border ${
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] text-[12px] font-medium transition cursor-pointer"
+          style={
             showPathBar
-              ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/45'
-              : 'bg-slate-900/80 text-slate-300 border-slate-700 hover:border-indigo-500/40'
-          }`}
+              ? {
+                  backgroundColor: 'var(--indigo-soft)',
+                  color: 'var(--indigo)',
+                  border: '1px solid var(--indigo-border)',
+                }
+              : {
+                  backgroundColor: 'var(--bg-subtle)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border)',
+                }
+          }
         >
           <Route className="w-3.5 h-3.5" />
           A → B 路径追踪
@@ -950,7 +964,10 @@ export function GraphView({
 
         {/* Quick Node Search in Graph */}
         <div className="relative ml-auto min-w-[210px] max-w-xs flex-1">
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search
+            className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2"
+            style={{ color: 'var(--text-tertiary)' }}
+          />
           <input
             type="text"
             value={locateQuery}
@@ -961,22 +978,31 @@ export function GraphView({
               setLocateOpen(true);
             }}
             placeholder="在图谱中定位任意账号/组/主机..."
-            className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700/80 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+            className="apple-input w-full pl-8 pr-3 py-1.5 text-[12px]"
           />
           {locateOpen && locateResults.length > 0 && (
-            <div className="absolute right-0 left-0 top-full mt-1 z-50 rounded-xl bg-[#0e1628] border border-slate-700 shadow-2xl divide-y divide-slate-800/70 max-h-64 overflow-y-auto">
+            <div
+              className="absolute right-0 left-0 top-full mt-1.5 z-50 rounded-xl max-h-64 overflow-y-auto py-1"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-strong)',
+                boxShadow: 'var(--shadow-elevated)',
+              }}
+            >
               {locateResults.map((n) => (
                 <button
                   key={n.id}
                   onMouseDown={() => handleLocateNode(n)}
-                  className="w-full px-3 py-2 text-left hover:bg-slate-800 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                  className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-[12px] cursor-pointer transition hover:bg-[var(--bg-hover)]"
                 >
-                  <span className="text-slate-100 truncate">{n.name}</span>
+                  <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {n.name}
+                  </span>
                   <span
-                    className="text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                    className="text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0"
                     style={{
-                      backgroundColor: `${NODE_STYLE_META[n.type].color}22`,
-                      color: NODE_STYLE_META[n.type].color,
+                      backgroundColor: NODE_STYLE_META[n.type].softVar,
+                      color: NODE_STYLE_META[n.type].textVar,
                     }}
                   >
                     {n.type}
@@ -990,8 +1016,16 @@ export function GraphView({
 
       {/* ACL Focus & Noise-Reduction Ribbon when in dangerous_acls preset */}
       {activePreset === 'dangerous_acls' && (
-        <div className="px-4 py-2 bg-[#0d1425] border-b border-slate-800/90 flex flex-wrap items-center gap-2 text-xs z-20">
-          <span className="text-slate-400 font-medium shrink-0">ACL 降噪筛选：</span>
+        <div
+          className="px-4 py-2 flex flex-wrap items-center gap-2 text-[12px] z-20"
+          style={{
+            backgroundColor: 'var(--bg-surface-alt)',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <span className="font-medium shrink-0" style={{ color: 'var(--text-secondary)' }}>
+            ACL 降噪筛选：
+          </span>
           {[
             { key: 'criticalOnly', label: '仅核心提权 (DCSync/GenericAll/WriteDacl)' },
             { key: 'tier0TargetsOnly', label: '仅指向 Tier-0' },
@@ -1004,11 +1038,20 @@ export function GraphView({
               <button
                 key={item.key}
                 onClick={() => setAclFilter((prev) => ({ ...prev, [k]: !prev[k] }))}
-                className={`px-2.5 py-1 rounded-md border transition cursor-pointer ${
+                className="px-2.5 py-1 rounded-full font-medium transition cursor-pointer"
+                style={
                   on
-                    ? 'bg-rose-500/20 text-rose-200 border-rose-500/40'
-                    : 'bg-slate-900/80 text-slate-400 border-slate-800 hover:text-slate-200'
-                }`}
+                    ? {
+                        backgroundColor: 'var(--red-soft)',
+                        color: 'var(--red)',
+                        border: '1px solid var(--red-border)',
+                      }
+                    : {
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--text-secondary)',
+                        border: '1px solid var(--border-strong)',
+                      }
+                }
               >
                 {item.label}
               </button>
@@ -1018,7 +1061,7 @@ export function GraphView({
           <select
             value={aclFilter.sourceId}
             onChange={(e) => setAclFilter((prev) => ({ ...prev, sourceId: e.target.value }))}
-            className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700/80 text-slate-200 max-w-[220px] focus:outline-none focus:border-cyan-500"
+            className="apple-input px-2.5 py-1 text-[12px] max-w-[220px] cursor-pointer"
             title="按授权主体聚焦查看，避免大规模域下节点过多"
           >
             <option value="">全部授权主体 ({aclPrincipals.length})</option>
@@ -1032,7 +1075,7 @@ export function GraphView({
           <select
             value={aclFilter.limit}
             onChange={(e) => setAclFilter((prev) => ({ ...prev, limit: Number(e.target.value) }))}
-            className="ml-auto px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700/80 text-slate-200 focus:outline-none focus:border-cyan-500"
+            className="apple-input ml-auto px-2.5 py-1 text-[12px] cursor-pointer"
             title="限制同屏渲染边数以保证清晰可读"
           >
             <option value={25}>展示 Top 25 条 (推荐)</option>
@@ -1045,78 +1088,111 @@ export function GraphView({
 
       {/* Collapsible A -> B Path Finder Bar */}
       {showPathBar && (
-        <div className="px-4 py-2.5 bg-[#0e1629] border-b border-slate-800 flex flex-wrap items-center gap-2.5 z-20">
-          <span className="text-xs font-medium text-indigo-300 shrink-0">最短路径查询：</span>
+        <div
+          className="px-4 py-2.5 flex flex-wrap items-center gap-2.5 z-20"
+          style={{
+            backgroundColor: 'var(--bg-surface-alt)',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <span className="text-[12px] font-semibold shrink-0" style={{ color: 'var(--indigo)' }}>
+            最短路径查询：
+          </span>
           <NodePickerInput
             engine={engine}
             placeholder="选择起点主体 (如 chenhao / DevOps)"
             valueId={pathSourceId}
             onSelect={setPathSourceId}
           />
-          <span className="text-slate-500 text-xs">→</span>
+          <span className="text-[12px]" style={{ color: 'var(--text-tertiary)' }}>
+            →
+          </span>
           <NodePickerInput
             engine={engine}
             placeholder="选择目标资产 (如 Domain Admins / DC01)"
             valueId={pathTargetId}
             onSelect={setPathTargetId}
           />
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
+          <label
+            className="inline-flex items-center gap-1.5 text-[12px] cursor-pointer select-none"
+            style={{ color: 'var(--text-secondary)' }}
+          >
             <input
               type="checkbox"
               checked={pathControlOnly}
               onChange={(e) => setPathControlOnly(e.target.checked)}
-              className="accent-cyan-500"
+              style={{ accentColor: 'var(--accent)' }}
             />
             仅沿权限/提权边
           </label>
           <button
             onClick={handleRunPathSearch}
-            className="px-3.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs transition cursor-pointer"
+            className="apple-btn-primary px-3.5 py-1.5 text-[12px]"
           >
             追踪路径
           </button>
           {pathMessage && (
-            <span className="text-xs text-amber-300">{pathMessage}</span>
+            <span className="text-[12px] font-medium" style={{ color: 'var(--orange)' }}>
+              {pathMessage}
+            </span>
           )}
         </div>
       )}
 
       {/* Main Split: Interactive Canvas + Docked Inspector */}
       <div className="flex-1 flex min-h-0 relative">
-        <div className="flex-1 relative bg-tactical-grid overflow-hidden">
+        <div className="flex-1 relative apple-freeform-grid overflow-hidden">
           {/* Cytoscape Canvas Mount */}
           <div ref={containerRef} className="w-full h-full" />
 
           {/* Empty state overlay */}
           {renderedNodeCount === 0 && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none gap-2 text-slate-400">
-              <Sparkles className="w-8 h-8 text-cyan-500/60" />
-              <div className="text-sm font-medium text-slate-200">当前筛选视图下无节点</div>
-              <div className="text-xs text-slate-500">
+            <div
+              className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none gap-2"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <Sparkles className="w-8 h-8 opacity-40" style={{ color: 'var(--accent)' }} />
+              <div className="text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                当前筛选视图下无节点
+              </div>
+              <div className="text-[12px]" style={{ color: 'var(--text-tertiary)' }}>
                 可切换上方预设视角，或使用搜索框定位单个 AD 对象展开分析
               </div>
             </div>
           )}
 
           {/* Top-Left Floating Status & Edge Filter Chips */}
-          <div className="absolute top-3 left-3 max-w-[calc(100%-24px)] glass-toolbar rounded-xl px-3.5 py-2.5 space-y-2 z-10">
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="text-xs font-semibold text-white">{viewTitle}</div>
-              <span className="text-[11px] font-mono text-cyan-300 bg-cyan-500/10 border border-cyan-500/25 px-2 py-0.5 rounded tabular-nums">
+          <div
+            className="absolute top-3.5 left-3.5 max-w-[calc(100%-28px)] apple-glass rounded-2xl px-4 py-3 space-y-2 z-10"
+            style={{ boxShadow: 'var(--shadow-elevated)' }}
+          >
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {viewTitle}
+              </div>
+              <span
+                className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full tabular-nums"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+              >
                 {renderedNodeCount} 节点 · {renderedEdgeCount} 边
               </span>
             </div>
             {viewSubtitle && (
-              <div className="text-[11px] text-slate-400">{viewSubtitle}</div>
+              <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                {viewSubtitle}
+              </div>
             )}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {(
                 [
-                  { key: 'acl', label: '高危 ACL', color: '#f43f5e' },
-                  { key: 'delegation', label: '委派', color: '#fb923c' },
-                  { key: 'membership', label: '组成员', color: '#38bdf8' },
-                  { key: 'structure', label: 'OU/GPO', color: '#34d399' },
-                  { key: 'trust', label: '域信任', color: '#14b8a6' },
+                  { key: 'acl', label: '高危 ACL', color: '#ff3b30' },
+                  { key: 'delegation', label: '委派', color: '#ff9500' },
+                  { key: 'membership', label: '组成员', color: '#007aff' },
+                  { key: 'structure', label: 'OU/GPO', color: '#34c759' },
+                  { key: 'trust', label: '域信任', color: '#30b0c7' },
                 ] as const
               ).map((item) => {
                 const enabled = edgeFilters[item.key];
@@ -1129,17 +1205,20 @@ export function GraphView({
                         [item.key]: !prev[item.key],
                       }))
                     }
-                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] transition cursor-pointer border ${
-                      enabled
-                        ? 'bg-slate-800/90 text-slate-200 border-slate-700'
-                        : 'bg-slate-950/60 text-slate-500 border-slate-800/70 line-through'
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium transition cursor-pointer ${
+                      enabled ? '' : 'line-through opacity-55'
                     }`}
+                    style={{
+                      backgroundColor: enabled ? 'var(--bg-surface)' : 'var(--bg-subtle)',
+                      color: enabled ? 'var(--text-primary)' : 'var(--text-tertiary)',
+                      border: '1px solid var(--border-strong)',
+                    }}
                   >
                     <span
                       className="w-2 h-2 rounded-full"
                       style={{
                         backgroundColor: item.color,
-                        opacity: enabled ? 1 : 0.3,
+                        opacity: enabled ? 1 : 0.35,
                       }}
                     />
                     {item.label}
@@ -1151,38 +1230,68 @@ export function GraphView({
 
           {/* Floating Notification Toast if path trace fails */}
           {pathMessage && !showPathBar && (
-            <div className="absolute top-3 right-3 glass-toolbar rounded-xl px-3.5 py-2 text-xs text-amber-300 border-amber-500/35 z-20">
+            <div
+              className="absolute top-3.5 right-3.5 apple-glass rounded-xl px-3.5 py-2 text-[12px] font-medium z-20"
+              style={{
+                color: 'var(--orange)',
+                borderColor: 'var(--orange-border)',
+                boxShadow: 'var(--shadow-elevated)',
+              }}
+            >
               {pathMessage}
             </div>
           )}
 
           {/* Bottom-Left Collapsible Legend */}
-          <div className="absolute bottom-3 left-3 glass-toolbar rounded-xl px-3 py-2 text-[11px] z-10">
+          <div
+            className="absolute bottom-3.5 left-3.5 apple-glass rounded-2xl px-3.5 py-2.5 text-[11px] z-10"
+            style={{ boxShadow: 'var(--shadow-elevated)' }}
+          >
             <button
               onClick={() => setShowLegend((v) => !v)}
-              className="flex items-center gap-1.5 text-slate-300 font-medium cursor-pointer"
+              className="flex items-center gap-1.5 font-semibold cursor-pointer"
+              style={{ color: 'var(--text-primary)' }}
             >
-              <Layers className="w-3.5 h-3.5 text-cyan-400" />
+              <Layers className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
               图例说明
             </button>
             {showLegend && (
-              <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 pt-2 border-t border-slate-800">
+              <div
+                className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 pt-2"
+                style={{ borderTop: '1px solid var(--border)' }}
+              >
                 {(Object.keys(NODE_STYLE_META) as NodeType[]).map((t) => (
-                  <div key={t} className="flex items-center gap-1.5 text-slate-300">
+                  <div
+                    key={t}
+                    className="flex items-center gap-1.5"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
                     <span
-                      className="w-2.5 h-2.5 rounded-sm shrink-0"
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: NODE_STYLE_META[t].color }}
                     />
                     <span>{NODE_STYLE_META[t].label}</span>
                   </div>
                 ))}
-                <div className="col-span-2 flex items-center gap-3 pt-1 border-t border-slate-800/80 text-[10px] text-slate-400">
+                <div
+                  className="col-span-2 flex items-center gap-3 pt-1.5 text-[10px]"
+                  style={{
+                    borderTop: '1px solid var(--border-subtle)',
+                    color: 'var(--text-tertiary)',
+                  }}
+                >
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full border-2 border-amber-400" />
-                    金色光圈 = Tier-0
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border-2"
+                      style={{ borderColor: '#ff9500' }}
+                    />
+                    琥珀光圈 = Tier-0
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full border-2 border-rose-500" />
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border-2"
+                      style={{ borderColor: '#ff3b30' }}
+                    />
                     红色光圈 = 严重风险
                   </span>
                 </div>
@@ -1190,35 +1299,42 @@ export function GraphView({
             )}
           </div>
 
-          {/* Bottom-Center Context Actions when a Node is Selected */}
+          {/* Top-Right Context Actions when a Node is Selected */}
           {selectedNodeId && (
-            <div className="absolute top-3 right-3 glass-toolbar rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 z-10 shadow-xl border-cyan-500/30">
+            <div
+              className="absolute top-3.5 right-3.5 apple-glass rounded-xl px-2 py-1.5 flex items-center gap-1 z-10"
+              style={{ boxShadow: 'var(--shadow-elevated)' }}
+            >
               <button
                 onClick={() => handleExpandNode(selectedNodeId, 'in')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-slate-800 text-xs text-slate-200 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-[var(--bg-hover)] text-[12px] font-medium cursor-pointer transition"
+                style={{ color: 'var(--text-primary)' }}
                 title="将控制该节点的上游对象加入当前图谱"
               >
-                <ArrowDownLeft className="w-3.5 h-3.5 text-rose-400" />
+                <ArrowDownLeft className="w-3.5 h-3.5" style={{ color: 'var(--red)' }} />
                 展开入向
               </button>
               <button
                 onClick={() => handleExpandNode(selectedNodeId, 'out')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-slate-800 text-xs text-slate-200 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-[var(--bg-hover)] text-[12px] font-medium cursor-pointer transition"
+                style={{ color: 'var(--text-primary)' }}
                 title="将该节点能控制的下游对象加入当前图谱"
               >
-                <ArrowUpRight className="w-3.5 h-3.5 text-cyan-400" />
+                <ArrowUpRight className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
                 展开出向
               </button>
               <button
                 onClick={() => handleTraceNodeToTier0(selectedNodeId)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-amber-500/20 text-xs text-amber-300 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-semibold cursor-pointer transition"
+                style={{ backgroundColor: 'var(--orange-soft)', color: 'var(--orange)' }}
               >
                 <GitBranch className="w-3.5 h-3.5" />
                 追踪 Tier-0
               </button>
               <button
                 onClick={handleHideSelectedNode}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-rose-500/20 text-xs text-slate-400 hover:text-rose-300 cursor-pointer"
+                className="inline-flex items-center gap-1 p-1.5 rounded-lg hover:bg-[var(--red-soft)] text-[12px] cursor-pointer transition"
+                style={{ color: 'var(--text-secondary)' }}
                 title="从当前画布隐藏此节点"
               >
                 <EyeOff className="w-3.5 h-3.5" />
@@ -1227,11 +1343,14 @@ export function GraphView({
           )}
 
           {/* Bottom-Right Viewport & Layout Toolbar */}
-          <div className="absolute bottom-3 right-3 glass-toolbar rounded-xl p-1.5 flex items-center gap-1 z-10">
+          <div
+            className="absolute bottom-3.5 right-3.5 apple-glass rounded-xl p-1.5 flex items-center gap-1 z-10"
+            style={{ boxShadow: 'var(--shadow-elevated)' }}
+          >
             <select
               value={layoutName}
               onChange={(e) => setLayoutName(e.target.value as LayoutName)}
-              className="px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80 text-xs text-slate-200 focus:outline-none cursor-pointer"
+              className="apple-input px-2.5 py-1 text-[12px] cursor-pointer"
               title="切换图谱布局算法"
             >
               <option value="smartDagre">智能分块拓扑 (推荐)</option>
@@ -1243,39 +1362,44 @@ export function GraphView({
 
             <button
               onClick={() => setShowEdgeLabels((v) => !v)}
-              className={`p-1.5 rounded-lg transition cursor-pointer ${
+              className="p-1.5 rounded-lg transition cursor-pointer"
+              style={
                 showEdgeLabels
-                  ? 'bg-cyan-500/20 text-cyan-300'
-                  : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-              }`}
+                  ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
+                  : { color: 'var(--text-secondary)' }
+              }
               title="显示/隐藏关系边标签"
             >
               <Tag className="w-4 h-4" />
             </button>
             <button
               onClick={() => cyRef.current?.zoom(cyRef.current.zoom() * 1.2)}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+              style={{ color: 'var(--text-secondary)' }}
               title="放大"
             >
               <ZoomIn className="w-4 h-4" />
             </button>
             <button
               onClick={() => cyRef.current?.zoom(cyRef.current.zoom() * 0.8)}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+              style={{ color: 'var(--text-secondary)' }}
               title="缩小"
             >
               <ZoomOut className="w-4 h-4" />
             </button>
             <button
               onClick={() => cyRef.current && fitGraphCleanly(cyRef.current)}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+              style={{ color: 'var(--text-secondary)' }}
               title="适应画布"
             >
               <Maximize2 className="w-4 h-4" />
             </button>
             <button
               onClick={handleExportPng}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-cyan-300 cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+              style={{ color: 'var(--accent)' }}
               title="导出高清 PNG 图片"
             >
               <Camera className="w-4 h-4" />

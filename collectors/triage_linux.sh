@@ -106,47 +106,57 @@ run_t 10 ps -eo pid=,ppid=,user:32=,pcpu=,pmem=,lstart=,comm=,args= > "$PS_RAW"
 PROCS_JSON="$WORK_DIR/procs.jsonl"
 : > "$PROCS_JSON"
 
-# Fast single-pass proc metadata reader
-while IFS= read -r line; do
-  [ -z "$line" ] && continue
-  # Parse columns: pid ppid user pcpu pmem [5 words of lstart] comm args...
-  parsed="$(printf '%s\n' "$line" | awk '{
-    pid=$1; ppid=$2; user=$3; cpu=$4; mem=$5;
-    lstart=$6" "$7" "$8" "$9" "$10;
-    comm=$11;
-    args="";
-    for(i=12;i<=NF;i++) args=(args==""?$i:args" "$i);
-    if(args=="") args=comm;
-    printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", pid, ppid, user, cpu, mem, lstart, comm, args
-  }')"
-  IFS=$'\t' read -r pid ppid puser pcpu pmem plstart pcomm pargs <<< "$parsed"
-  case "$pid" in ''|*[!0-9]*) continue ;; esac
-  case "$ppid" in ''|*[!0-9]*) ppid=0 ;; esac
+# Fast zero-fork single-pass awk process + /proc/exe + /proc/cwd builder
+PROC_LINKS="$WORK_DIR/raw/proc_links.txt"
+ls -l /proc/[0-9]*/exe /proc/[0-9]*/cwd 2>/dev/null > "$PROC_LINKS" || true
 
-  exe_path=""
-  deleted_flag="false"
-  cwd_path=""
-  if [ -L "/proc/$pid/exe" ]; then
-    exe_path="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
-    case "$exe_path" in
-      *" (deleted)"*) deleted_flag="true" ;;
-    esac
-  fi
-  if [ -L "/proc/$pid/cwd" ]; then
-    cwd_path="$(readlink "/proc/$pid/cwd" 2>/dev/null || true)"
-  fi
-
-  # Convert lstart to ISO if GNU date supports -d
-  iso_start=""
-  if [ -n "$plstart" ]; then
-    iso_start="$(date -u -d "$plstart" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '')"
-  fi
-
-  printf '{"pid":%s,"ppid":%s,"user":%s,"name":%s,"exe":%s,"deleted":%s,"cmdline":%s,"startTime":%s,"cpu":%s,"mem":%s,"cwd":%s}\n' \
-    "$pid" "$ppid" "$(json_str "$puser")" "$(json_str "$pcomm")" "$(json_str "$exe_path")" \
-    "$deleted_flag" "$(json_str "$pargs")" "$(json_str "$iso_start")" \
-    "${pcpu:-0}" "${pmem:-0}" "$(json_str "$cwd_path")" >> "$PROCS_JSON"
-done < "$PS_RAW"
+awk -v links_file="$PROC_LINKS" '
+  function jesc(s,    r) {
+    r = s
+    gsub(/\\/, "\\\\", r)
+    gsub(/"/, "\\\"", r)
+    gsub(/\t/, "\\t", r)
+    gsub(/\r/, "", r)
+    gsub(/[\001-\037]/, "", r)
+    return "\"" r "\""
+  }
+  BEGIN {
+    mon["Jan"]="01"; mon["Feb"]="02"; mon["Mar"]="03"; mon["Apr"]="04";
+    mon["May"]="05"; mon["Jun"]="06"; mon["Jul"]="07"; mon["Aug"]="08";
+    mon["Sep"]="09"; mon["Oct"]="10"; mon["Nov"]="11"; mon["Dec"]="12";
+    while ((getline l < links_file) > 0) {
+      if (match(l, /\/proc\/[0-9]+\/(exe|cwd) -> /)) {
+        seg = substr(l, RSTART, RLENGTH)
+        target = substr(l, RSTART + RLENGTH)
+        split(seg, parts, "/")
+        p = parts[3]
+        kind = parts[4]
+        sub(/ -> $/, "", kind)
+        if (kind == "exe") exe_map[p] = target
+        else if (kind == "cwd") cwd_map[p] = target
+      }
+    }
+    close(links_file)
+  }
+  NF >= 11 {
+    pid = $1; ppid = $2; user = $3; cpu = $4; mem = $5;
+    if (pid !~ /^[0-9]+$/) next
+    if (ppid !~ /^[0-9]+$/) ppid = 0
+    if (cpu !~ /^[0-9.]+$/) cpu = 0
+    if (mem !~ /^[0-9.]+$/) mem = 0
+    m = mon[$7]; d = sprintf("%02d", $8 + 0); t = $9; y = $10;
+    iso = (m != "" && y ~ /^[0-9]{4}$/) ? (y "-" m "-" d "T" t "Z") : ""
+    comm = $11
+    args = ""
+    for (i = 12; i <= NF; i++) args = (args == "" ? $i : args " " $i)
+    if (args == "") args = comm
+    exep = (pid in exe_map) ? exe_map[pid] : ""
+    cwdp = (pid in cwd_map) ? cwd_map[pid] : ""
+    del = (index(exep, " (deleted)") > 0) ? "true" : "false"
+    printf "{\"pid\":%s,\"ppid\":%s,\"user\":%s,\"name\":%s,\"exe\":%s,\"deleted\":%s,\"cmdline\":%s,\"startTime\":%s,\"cpu\":%s,\"mem\":%s,\"cwd\":%s}\n", \
+      pid, ppid, jesc(user), jesc(comm), jesc(exep), del, jesc(args), jesc(iso), cpu, mem, jesc(cwdp)
+  }
+' "$PS_RAW" > "$PROCS_JSON"
 
 # ------------------------------------------------------------------------------
 # 3. Network Connections & Listening Ports
@@ -441,13 +451,12 @@ FILES_JSON="$WORK_DIR/files.jsonl"
 
 for tdir in /tmp /var/tmp /dev/shm; do
   [ -d "$tdir" ] || continue
-  run_t 10 find "$tdir" -maxdepth 3 -type f \( -perm /111 -o -name '.*' -o -name '*.sh' -o -name '*.py' -o -name '*.elf' -o -mtime -7 \) 2>/dev/null | head -n 60 | while IFS= read -r fpath; do
+  run_t 5 find "$tdir" -xdev -maxdepth 2 -type f \( -perm /111 -o -name '.*' -o -name '*.sh' -o -name '*.py' -o -name '*.elf' -o -mtime -7 \) 2>/dev/null | head -n 60 | while IFS= read -r fpath; do
     [ -f "$fpath" ] || continue
     case "$fpath" in "$WORK_DIR"*) continue ;; esac
-    fsize="$(stat -c '%s' "$fpath" 2>/dev/null || echo 0)"
-    fmode="$(stat -c '%A' "$fpath" 2>/dev/null || echo '')"
-    fowner="$(stat -c '%U' "$fpath" 2>/dev/null || echo '')"
-    fmtime="$(file_mtime_iso "$fpath")"
+    meta="$(stat -c '%s|%A|%U|%Y' "$fpath" 2>/dev/null || echo '0|||0')"
+    IFS='|' read -r fsize fmode fowner fepoch <<< "$meta"
+    fmtime="$(date -u -d "@${fepoch:-0}" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '')"
     reason="Suspicious file in $tdir"
     case "$fmode" in *x*) reason="Executable file in $tdir" ;; esac
     printf '{"path":%s,"size":%s,"mode":%s,"owner":%s,"modifiedAt":%s,"reason":%s}\n' \

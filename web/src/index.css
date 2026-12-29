@@ -1,51 +1,294 @@
 @import "tailwindcss";
 
-@layer base {
-  :root {
-    color-scheme: dark;
-    --bg-canvas: #090d16;
-    --bg-surface: #0f1626;
-    --bg-elevated: #151f33;
-    --border-subtle: rgba(148, 163, 184, 0.14);
-  }
+/* ==========================================================================
+   BloodDog Apple HIG Design System (macOS Sequoia / Sonoma Inspired)
+   Default: Crisp Light Mode (#F5F5F7 grouped canvas + pure #FFFFFF surfaces)
+   Toggleable: Authentic macOS Graphite Dark Mode (#1C1C1E + #2C2C2E)
+   ========================================================================== */
 
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-canvas: #f5f5f7;
+  --bg-surface: #ffffff;
+  --bg-surface-alt: #fbfbfd;
+  --bg-subtle: #efeff4;
+  --bg-hover: rgba(0, 0, 0, 0.04);
+  --bg-active: rgba(0, 122, 255, 0.1);
+  --bg-glass: rgba(255, 255, 255, 0.8);
+  --bg-glass-strong: rgba(255, 255, 255, 0.92);
+  --bg-segmented: rgba(118, 118, 128, 0.12);
+  --bg-segmented-active: #ffffff;
+  --bg-code: #f2f2f7;
+
+  /* Hairline Borders */
+  --border: rgba(0, 0, 0, 0.08);
+  --border-subtle: rgba(0, 0, 0, 0.05);
+  --border-strong: rgba(0, 0, 0, 0.15);
+
+  /* Typography Ink */
+  --text-primary: #1d1d1f;
+  --text-secondary: #6e6e73;
+  --text-tertiary: #86868b;
+
+  /* Apple System Semantic Palette (Light) */
+  --accent: #007aff;
+  --accent-hover: #0066d6;
+  --accent-soft: rgba(0, 122, 255, 0.1);
+  --accent-border: rgba(0, 122, 255, 0.24);
+
+  --red: #d70015;
+  --red-solid: #ff3b30;
+  --red-soft: rgba(255, 59, 48, 0.1);
+  --red-border: rgba(255, 59, 48, 0.24);
+
+  --orange: #c93400;
+  --orange-solid: #ff9500;
+  --orange-soft: rgba(255, 149, 0, 0.12);
+  --orange-border: rgba(255, 149, 0, 0.28);
+
+  --amber: #9a6700;
+  --amber-solid: #f59e0b;
+  --amber-soft: rgba(245, 158, 11, 0.13);
+  --amber-border: rgba(245, 158, 11, 0.28);
+
+  --green: #147a36;
+  --green-solid: #34c759;
+  --green-soft: rgba(52, 199, 89, 0.12);
+  --green-border: rgba(52, 199, 89, 0.26);
+
+  --indigo: #4b49c9;
+  --indigo-soft: rgba(88, 86, 214, 0.1);
+  --indigo-border: rgba(88, 86, 214, 0.24);
+
+  --purple: #8944ab;
+  --purple-soft: rgba(175, 82, 222, 0.11);
+  --purple-border: rgba(175, 82, 222, 0.24);
+
+  --teal: #0e7490;
+  --teal-soft: rgba(48, 176, 199, 0.12);
+  --teal-border: rgba(48, 176, 199, 0.26);
+
+  --pink: #c2185b;
+  --pink-soft: rgba(255, 45, 85, 0.1);
+  --pink-border: rgba(255, 45, 85, 0.24);
+
+  /* Freeform Canvas Dots */
+  --canvas-dot: rgba(0, 0, 0, 0.11);
+  --canvas-bg: #f5f5f7;
+
+  /* Apple Multi-layer Soft Shadows */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.03);
+  --shadow-elevated: 0 4px 20px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05);
+  --shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 1px rgba(0, 0, 0, 0.04);
+}
+
+:root.dark {
+  color-scheme: dark;
+
+  /* Authentic macOS Dark Mode Graphite Surfaces */
+  --bg-canvas: #161618;
+  --bg-surface: #222225;
+  --bg-surface-alt: #1c1c1f;
+  --bg-subtle: #2c2c30;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(10, 132, 255, 0.18);
+  --bg-glass: rgba(28, 28, 30, 0.8);
+  --bg-glass-strong: rgba(34, 34, 37, 0.92);
+  --bg-segmented: rgba(118, 118, 128, 0.24);
+  --bg-segmented-active: #3a3a3e;
+  --bg-code: #18181b;
+
+  /* Hairline Borders */
+  --border: rgba(255, 255, 255, 0.09);
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Typography Ink */
+  --text-primary: #f5f5f7;
+  --text-secondary: #a1a1a6;
+  --text-tertiary: #6e6e73;
+
+  /* Apple System Semantic Palette (Dark) */
+  --accent: #0a84ff;
+  --accent-hover: #409cff;
+  --accent-soft: rgba(10, 132, 255, 0.16);
+  --accent-border: rgba(10, 132, 255, 0.34);
+
+  --red: #ff6961;
+  --red-solid: #ff453a;
+  --red-soft: rgba(255, 69, 58, 0.16);
+  --red-border: rgba(255, 69, 58, 0.32);
+
+  --orange: #ffb340;
+  --orange-solid: #ff9f0a;
+  --orange-soft: rgba(255, 159, 10, 0.16);
+  --orange-border: rgba(255, 159, 10, 0.32);
+
+  --amber: #ffd426;
+  --amber-solid: #ffd60a;
+  --amber-soft: rgba(255, 214, 10, 0.15);
+  --amber-border: rgba(255, 214, 10, 0.32);
+
+  --green: #30d158;
+  --green-solid: #30d158;
+  --green-soft: rgba(48, 209, 88, 0.16);
+  --green-border: rgba(48, 209, 88, 0.32);
+
+  --indigo: #7d7aff;
+  --indigo-soft: rgba(94, 92, 230, 0.18);
+  --indigo-border: rgba(94, 92, 230, 0.34);
+
+  --purple: #da8fff;
+  --purple-soft: rgba(191, 90, 242, 0.18);
+  --purple-border: rgba(191, 90, 242, 0.34);
+
+  --teal: #5ac8f5;
+  --teal-soft: rgba(64, 200, 224, 0.16);
+  --teal-border: rgba(64, 200, 224, 0.32);
+
+  --pink: #ff6482;
+  --pink-soft: rgba(255, 55, 95, 0.16);
+  --pink-border: rgba(255, 55, 95, 0.32);
+
+  /* Freeform Canvas Dots */
+  --canvas-dot: rgba(255, 255, 255, 0.1);
+  --canvas-bg: #161618;
+
+  /* Apple Dark Elevation */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32), 0 6px 20px rgba(0, 0, 0, 0.22);
+  --shadow-elevated: 0 10px 30px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+@layer base {
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(100, 116, 139, 0.4) transparent;
+    scrollbar-color: var(--border-strong) transparent;
   }
 
   body {
-    font-family: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
     background-color: var(--bg-canvas);
-    color: #e2e8f0;
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    letter-spacing: -0.008em;
     overflow-x: hidden;
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
 
   code, pre, .font-mono {
-    font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 }
 
-/* Subtle tactical grid pattern for graph canvas & hero cards */
-.bg-tactical-grid {
-  background-color: #080c14;
-  background-image:
-    radial-gradient(rgba(56, 189, 248, 0.08) 1px, transparent 1px),
-    linear-gradient(to right, rgba(148, 163, 184, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.03) 1px, transparent 1px);
-  background-size: 28px 28px, 112px 112px, 112px 112px;
+/* Apple Freeform Style Dot Canvas */
+.apple-freeform-grid {
+  background-color: var(--canvas-bg);
+  background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
-.panel-card {
-  background: linear-gradient(180deg, rgba(19, 28, 46, 0.92) 0%, rgba(13, 20, 35, 0.96) 100%);
-  border: 1px solid rgba(148, 163, 184, 0.13);
-  box-shadow: 0 8px 28px -12px rgba(2, 6, 23, 0.75);
+/* Apple Elevated Card Surface */
+.apple-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
 }
 
-.glass-toolbar {
-  background: rgba(12, 18, 32, 0.86);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+/* Apple Translucent Vibrancy Chrome */
+.apple-glass {
+  background-color: var(--bg-glass);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border: 1px solid var(--border);
+}
+
+.apple-glass-bar {
+  background-color: var(--bg-glass);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Apple Segmented Control */
+.apple-segmented {
+  background-color: var(--bg-segmented);
+  padding: 3px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.apple-segmented-item {
+  border-radius: 7.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: all 0.16s ease;
+  cursor: pointer;
+}
+
+.apple-segmented-item:hover {
+  color: var(--text-primary);
+}
+
+.apple-segmented-item[data-active="true"] {
+  background-color: var(--bg-segmented-active);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-pill);
+}
+
+/* Apple Primary / Secondary Buttons */
+.apple-btn-primary {
+  background-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+  border-radius: 10px;
+  transition: background-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+  cursor: pointer;
+}
+
+.apple-btn-primary:hover {
+  background-color: var(--accent-hover);
+}
+
+.apple-btn-secondary {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  font-weight: 500;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  cursor: pointer;
+}
+
+.apple-btn-secondary:hover {
+  background-color: var(--bg-subtle);
+}
+
+/* Apple Form Controls */
+.apple-input {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.apple-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.apple-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .tabular-nums {
