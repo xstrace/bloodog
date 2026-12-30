@@ -260,4 +260,4 @@ export interface StoryboardItem {
   note: string;
 }
 
-export type WorkspaceModule = 'text' | 'file' | 'host' | 'ad';
+export type WorkspaceModule = 'text' | 'file' | 'pcap' | 'host' | 'ad';

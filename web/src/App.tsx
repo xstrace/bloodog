@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowUp,
   Compass,
   Database,
@@ -33,15 +34,23 @@ import { runSecurityAudit } from './engine/riskRules';
 import { downloadHtmlReport } from './engine/reportExport';
 import { downloadStandaloneOfflineApp } from './engine/offlineSelfExport';
 import {
+  analyzeBinaryOrFile,
   analyzeFileWithProgress,
   MAX_BROWSER_FILE_BYTES,
   type AnalysisProgress,
   type ArtifactAnalysisResult,
 } from './engine/artifactAnalyzer';
+import {
+  analyzePcapFileWithProgress,
+  isPcapMagicBytes,
+  looksLikePcapFileName,
+  type PcapAnalysisResult,
+} from './engine/pcapAnalyzer';
 import demoSnapshotRaw from './engine/demoSnapshot.json';
 import demoTriageFleetRaw from './engine/demoTriageFleet.json';
 import { TextAnalyzerView } from './components/TextAnalyzerView';
 import { FileAnalyzerView } from './components/FileAnalyzerView';
+import { PcapAnalyzerView } from './components/PcapAnalyzerView';
 import { CollectorGuidePanel } from './components/CollectorGuidePanel';
 import { DashboardView } from './components/DashboardView';
 import { GlobalExplorerView } from './components/GlobalExplorerView';
@@ -70,6 +79,24 @@ function mergeArtifacts(
   return [
     ...dedupedIncoming,
     ...prev.filter((a) => !seen.has(`${a.fileName}::${a.hashes.sha256}`)),
+  ];
+}
+
+function mergePcapCaptures(
+  prev: PcapAnalysisResult[],
+  incoming: PcapAnalysisResult[],
+): PcapAnalysisResult[] {
+  const seen = new Set<string>();
+  const dedupedIncoming: PcapAnalysisResult[] = [];
+  for (const item of incoming) {
+    const key = `${item.fileName}::${item.sha256}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    dedupedIncoming.push(item);
+  }
+  return [
+    ...dedupedIncoming,
+    ...prev.filter((c) => !seen.has(`${c.fileName}::${c.sha256}`)),
   ];
 }
 
@@ -104,6 +131,8 @@ export function App() {
   // Module Data States
   const [artifacts, setArtifacts] = useState<ArtifactAnalysisResult[]>([]);
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
+  const [pcapCaptures, setPcapCaptures] = useState<PcapAnalysisResult[]>([]);
+  const [activePcapId, setActivePcapId] = useState<string | null>(null);
   const [hosts, setHosts] = useState<HostTriageSnapshot[]>([]);
   const [adSnapshot, setAdSnapshot] = useState<ADSnapshot | null>(null);
   const [adBaseline, setAdBaseline] = useState<ADSnapshot | null>(null);
@@ -172,10 +201,45 @@ export function App() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  const handlePcapUpload = async (files: FileList) => {
+    if (!files || files.length === 0) return;
+    const newCaps: PcapAnalysisResult[] = [];
+    const errors: string[] = [];
+    try {
+      for (const f of Array.from(files)) {
+        try {
+          const cap = await analyzePcapFileWithProgress(f, (p) => setUploadProgress(p));
+          newCaps.push(cap);
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : `${f.name} 解析失败`);
+        }
+      }
+      if (newCaps.length > 0) {
+        setPcapCaptures((prev) => mergePcapCaptures(prev, newCaps));
+        setActivePcapId(newCaps[0].id);
+        setModule('pcap');
+        showToast(`已完成 ${newCaps.length} 个流量包的流向与 NDR 分析`);
+      }
+      if (errors.length > 0) showToast(errors[0]);
+    } finally {
+      setUploadProgress(null);
+    }
+  };
+
   // Global full-window Drag & Drop (single source of truth across all modules so drops never fire twice!)
   const handleGlobalFileDrop = async (files: FileList) => {
     if (!files || files.length === 0) return;
     setCollectorModal(null);
+    if (module === 'pcap') {
+      await handlePcapUpload(files);
+      return;
+    }
+    // Auto-route .pcap / .pcapng / .cap dropped from any module straight into Traffic Flow Analyzer!
+    const allPcap = Array.from(files).every((f) => looksLikePcapFileName(f.name));
+    if (allPcap) {
+      await handlePcapUpload(files);
+      return;
+    }
     if (module === 'file') {
       const newFiles: ArtifactAnalysisResult[] = [];
       const errors: string[] = [];
@@ -258,6 +322,7 @@ export function App() {
   const handleEvidenceUpload = async (files: FileList, preferredTarget?: 'host' | 'ad') => {
     let loadedAd = 0;
     const newHosts: HostTriageSnapshot[] = [];
+    const newPcaps: PcapAnalysisResult[] = [];
     const newFiles: ArtifactAnalysisResult[] = [];
     const errors: string[] = [];
 
@@ -278,7 +343,18 @@ export function App() {
 
         let handled = false;
         const lower = file.name.toLowerCase();
-        if (lower.endsWith('.json') || lower.endsWith('.gz') || lower.endsWith('.zip')) {
+        // Sniff PCAP/PCAPNG by extension or first 4 magic bytes
+        const headBuf = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+        if (looksLikePcapFileName(file.name) || isPcapMagicBytes(headBuf)) {
+          try {
+            const cap = await analyzePcapFileWithProgress(file, (p) => setUploadProgress(p));
+            newPcaps.push(cap);
+            handled = true;
+          } catch {
+            // Fall through if not actually PCAP
+          }
+        }
+        if (!handled && (lower.endsWith('.json') || lower.endsWith('.gz') || lower.endsWith('.zip'))) {
           try {
             const res = await parseAnyEvidenceFile(file);
             if (res.kind === 'ad') {
@@ -309,6 +385,10 @@ export function App() {
           return Array.from(map.values());
         });
       }
+      if (newPcaps.length > 0) {
+        setPcapCaptures((prev) => mergePcapCaptures(prev, newPcaps));
+        setActivePcapId(newPcaps[0].id);
+      }
       if (newFiles.length > 0) {
         setArtifacts((prev) => mergeArtifacts(prev, newFiles));
         setActiveArtifactId(newFiles[0].id);
@@ -320,6 +400,10 @@ export function App() {
         setDrawerNodeId(null);
         setCollectorModal(null);
         showToast('已导入 AD 域安全快照');
+      } else if (newPcaps.length > 0) {
+        setModule('pcap');
+        setCollectorModal(null);
+        showToast(`已导入 ${newPcaps.length} 个 PCAP 流量包并完成流向分析`);
       } else if (newHosts.length > 0) {
         setModule('host');
         setCollectorModal(null);
@@ -434,6 +518,14 @@ export function App() {
       icon: FileSearch,
       badge: artifacts.length > 0 ? artifacts.length : undefined,
       badgeTone: 'purple',
+    },
+    {
+      id: 'pcap',
+      label: '流量分析',
+      subtitle: 'PCAP · 流向图 · NDR',
+      icon: Activity,
+      badge: pcapCaptures.length > 0 ? pcapCaptures.length : undefined,
+      badgeTone: 'accent',
     },
     {
       id: 'host',
@@ -799,7 +891,37 @@ export function App() {
             />
           )}
 
-          {/* MODULE 3: Host & Multi-Host Triage */}
+          {/* MODULE 3: Visual PCAP / PCAPNG Traffic Flow Analyzer */}
+          {module === 'pcap' && (
+            <PcapAnalyzerView
+              captures={pcapCaptures}
+              activeId={activePcapId}
+              theme={theme}
+              onSelectCapture={setActivePcapId}
+              onUploadFiles={handlePcapUpload}
+              onAddCapture={(cap) => {
+                setPcapCaptures((prev) => mergePcapCaptures(prev, [cap]));
+                setActivePcapId(cap.id);
+              }}
+              onRemoveCapture={(id) => {
+                setPcapCaptures((prev) => {
+                  const next = prev.filter((c) => c.id !== id);
+                  if (activePcapId === id) setActivePcapId(next[0]?.id || null);
+                  return next;
+                });
+              }}
+              onInspectCarvedFile={(name, bytes) => {
+                const art = analyzeBinaryOrFile(name, bytes, 'file');
+                setArtifacts((prev) => mergeArtifacts(prev, [art]));
+                setActiveArtifactId(art.id);
+                setModule('file');
+                showToast(`已将流量还原文件「${name}」送入文件分析深度解剖`);
+              }}
+              onHuntIoc={openIocHunterWith}
+            />
+          )}
+
+          {/* MODULE 4: Host & Multi-Host Triage */}
           {module === 'host' &&
             (hosts.length === 0 ? (
               <CollectorGuidePanel
@@ -969,8 +1091,10 @@ export function App() {
             </div>
             <div className="text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
               {module === 'file'
-                ? '将作为待分析样本导入「文件分析」（支持二进制 / 邮件 / Office / PDF / ZIP / LNK）'
-                : '自动识别主机取证包 (.zip) · AD 域快照 (.json.gz) · 或任意可疑样本文件'}
+                ? '将作为待分析样本导入「文件分析」（支持二进制 / 邮件 / Office / PDF / ZIP / LNK；.pcap 自动转入流量分析）'
+                : module === 'pcap'
+                  ? '将作为网络数据包导入「流量分析」（支持 .pcap / .pcapng / .cap / .pcap.gz）'
+                  : '自动识别流量包 (.pcap/.pcapng) · 主机取证包 (.zip) · AD 快照 (.json.gz) · 或任意可疑样本'}
             </div>
           </div>
         </div>
