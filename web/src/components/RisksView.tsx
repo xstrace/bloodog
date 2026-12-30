@@ -41,9 +41,14 @@ export function RisksView({
   const [severityFilter, setSeverityFilter] = useState<RiskSeverity | 'all'>(initialSeverity);
   const [categoryFilter, setCategoryFilter] = useState<RiskCategory | 'all'>('all');
   const [search, setSearch] = useState('');
+  const [affectedLimit, setAffectedLimit] = useState(60);
   const [selectedId, setSelectedId] = useState<string | null>(
     initialFindingId || findings[0]?.id || null,
   );
+
+  useEffect(() => {
+    setAffectedLimit(60);
+  }, [selectedId]);
 
   useEffect(() => {
     setSeverityFilter(initialSeverity);
@@ -343,7 +348,7 @@ export function RisksView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border-subtle)]">
-                      {activeFinding.affectedNodeIds.map((nid) => {
+                      {activeFinding.affectedNodeIds.slice(0, affectedLimit).map((nid) => {
                         const node = engine.getNode(nid);
                         if (!node) return null;
                         return (
@@ -401,6 +406,19 @@ export function RisksView({
                     </tbody>
                   </table>
                 </div>
+                {activeFinding.affectedNodeIds.length > affectedLimit && (
+                  <div className="pt-2 flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                    <span>
+                      已展示 {affectedLimit} / 共 {activeFinding.affectedNodeIds.length.toLocaleString()} 个受影响对象
+                    </span>
+                    <button
+                      onClick={() => setAffectedLimit((n) => n + 100)}
+                      className="apple-btn-secondary px-3 py-1 text-xs"
+                    >
+                      再加载 100 个对象
+                    </button>
+                  </div>
+                )}
               </div>
             </>
           )}

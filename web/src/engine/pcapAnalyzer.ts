@@ -208,6 +208,8 @@ export interface PcapAnalysisResult {
   endMs: number;
   durationMs: number;
   truncatedFlows: boolean;
+  droppedFlowCount: number;
+  scaleWarnings: string[];
   flows: PcapFlow[];
   edges: PcapDirectedEdge[];
   sankeyLinks: PcapSankeyLink[];
@@ -228,6 +230,20 @@ export interface PcapAnalysisResult {
 /* ============================================================================
    2. Magic Sniffer & IP / Protocol Classifiers
    ============================================================================ */
+
+export function ipToSubnet24(ip: string): string {
+  if (!ip) return 'unknown';
+  if (ip.includes(':')) {
+    // IPv6: aggregate by /48 prefix
+    const parts = ip.split(':').filter(Boolean);
+    return parts.length >= 3 ? `${parts.slice(0, 3).join(':')}::/48` : `${ip}/64`;
+  }
+  const octets = ip.split('.');
+  if (octets.length === 4) {
+    return `${octets[0]}.${octets[1]}.${octets[2]}.0/24`;
+  }
+  return ip;
+}
 
 export function isPcapMagicBytes(bytes: Uint8Array): boolean {
   if (bytes.length < 4) return false;
@@ -853,9 +869,13 @@ export function analyzePcapBytes(
   let containerFormat: 'PCAP' | 'PCAPNG' = 'PCAP';
   let primaryLinkType = 1;
 
-  // Aggregation State
-  const MAX_STORED_FLOWS = 6000;
+  // Aggregation State (Bounded memory for extreme multi-hundred-thousand packet captures)
+  const MAX_STORED_FLOWS = 8000;
+  const MAX_DNS_RECORDS = 5000;
+  const MAX_TLS_CLUSTERS = 2000;
   let truncatedFlows = false;
+  let droppedFlowCount = 0;
+  let droppedDnsCount = 0;
   let totalPackets = 0;
   let parsedIpPackets = 0;
   let arpPackets = 0;
@@ -942,6 +962,11 @@ export function analyzePcapBytes(
     if (!flow) {
       if (flowMap.size >= MAX_STORED_FLOWS) {
         truncatedFlows = true;
+        droppedFlowCount += 1;
+        if (rawPacketSamples.length < 120000) {
+          const dir = classifyDirection(classifyIpZone(pkt.srcIp), classifyIpZone(pkt.dstIp));
+          rawPacketSamples.push({ tsMs: pkt.tsMs, bytes: pkt.origLen, dir });
+        }
         return;
       }
       // Determine true initiator (src) -> responder (dst)
@@ -1039,6 +1064,10 @@ export function analyzePcapBytes(
           flow.dnsDomains.add(q.name);
           let rec = dnsMap.get(q.name);
           if (!rec) {
+            if (dnsMap.size >= MAX_DNS_RECORDS) {
+              droppedDnsCount += 1;
+              continue;
+            }
             rec = {
               domain: q.name,
               queryCount: 0,
@@ -1341,11 +1370,11 @@ export function analyzePcapBytes(
         : undefined;
     const resolvedDomain = f.tlsSni || httpHostClean || ipToDomains[f.dstIp]?.[0];
 
-    // Collect TLS session clusters
+    // Collect TLS session clusters (bounded to prevent memory bloat under massive captures)
     if (f.ja3) {
       const tlsKey = `${f.tlsSni || '(无 SNI 直连 IP)'}::${f.ja3}`;
       let t = tlsMap.get(tlsKey);
-      if (!t) {
+      if (!t && tlsMap.size < MAX_TLS_CLUSTERS) {
         t = {
           sni: f.tlsSni || '(无 SNI 直连 IP)',
           tlsVersion: f.tlsVersion || 'TLS',
@@ -1358,10 +1387,12 @@ export function analyzePcapBytes(
         };
         tlsMap.set(tlsKey, t);
       }
-      t.clients.add(f.srcIp);
-      t.servers.add(f.dstIp);
-      t.sessionCount += 1;
-      t.totalBytes += totalFlowBytes;
+      if (t) {
+        t.clients.add(f.srcIp);
+        t.servers.add(f.dstIp);
+        t.sessionCount += 1;
+        t.totalBytes += totalFlowBytes;
+      }
     }
 
     flows.push({
@@ -1497,9 +1528,10 @@ export function analyzePcapBytes(
     }
   }
 
-  // --- NET-003: DNS Tunneling & DGA Analysis ---
+  // --- NET-003: DNS Tunneling & DGA Analysis (strict O(D) linear grouping) ---
   const dnsRecords: PcapDnsRecord[] = [];
   const baseDomainSubdomains = new Map<string, Set<string>>();
+  const suspDnsByBase = new Map<string, PcapDnsRecord[]>();
   for (const rec of dnsMap.values()) {
     const parts = rec.domain.split('.');
     const baseDomain = parts.length >= 2 ? parts.slice(-2).join('.') : rec.domain;
@@ -1525,7 +1557,7 @@ export function analyzePcapBytes(
       suspicious = `高频 NXDOMAIN (${rec.nxdomainCount} 次)，疑似 DGA 域名生成`;
     }
 
-    dnsRecords.push({
+    const row: PcapDnsRecord = {
       domain: rec.domain,
       queryCount: rec.queryCount || 1,
       types: Array.from(rec.types),
@@ -1535,12 +1567,18 @@ export function analyzePcapBytes(
       maxSubdomainLen: subLen,
       entropy: ent,
       suspicious,
-    });
+    };
+    dnsRecords.push(row);
+    if (suspicious) {
+      const bucket = suspDnsByBase.get(baseDomain) || [];
+      bucket.push(row);
+      suspDnsByBase.set(baseDomain, bucket);
+    }
   }
   dnsRecords.sort((a, b) => (b.suspicious ? 1 : 0) - (a.suspicious ? 1 : 0) || b.queryCount - a.queryCount);
 
   for (const [base, subs] of baseDomainSubdomains.entries()) {
-    const matchingRecs = dnsRecords.filter((r) => r.domain.endsWith(`.${base}`) && r.suspicious);
+    const matchingRecs = suspDnsByBase.get(base) || [];
     if (subs.size >= 5 || matchingRecs.length >= 3) {
       const sampleClients = Array.from(new Set(matchingRecs.flatMap((r) => r.clients)));
       addFinding({
@@ -1985,6 +2023,23 @@ export function analyzePcapBytes(
           ? '存在安全风险线索'
           : '流量行为未见明显异常';
 
+  const scaleWarnings: string[] = [];
+  if (truncatedFlows) {
+    scaleWarnings.push(
+      `流表达到单机分析上限 (${MAX_STORED_FLOWS.toLocaleString()} 条双向流)，额外 ${droppedFlowCount.toLocaleString()} 条长尾流仅计入总包/字节与时序统计（建议用 tcpdump BPF 按子网或端口过滤后再深度分析）。`,
+    );
+  }
+  if (droppedDnsCount > 0) {
+    scaleWarnings.push(
+      `DNS 唯一域名记录超过 ${MAX_DNS_RECORDS.toLocaleString()} 条上限，已省略后续 ${droppedDnsCount.toLocaleString()} 条低频记录。`,
+    );
+  }
+  if (hosts.length >= 80) {
+    scaleWarnings.push(
+      `当前流量包包含 ${hosts.length.toLocaleString()} 台活跃主机 / ${edges.length.toLocaleString()} 条定向通信边，可视化视图已自动启用「/24 网段聚合 + Top-K 收敛折叠」保障零卡顿。`,
+    );
+  }
+
   return {
     id: `pcap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     fileName,
@@ -2001,6 +2056,8 @@ export function analyzePcapBytes(
     endMs,
     durationMs,
     truncatedFlows,
+    droppedFlowCount,
+    scaleWarnings,
     flows,
     edges,
     sankeyLinks,
@@ -2334,4 +2391,76 @@ export function createDemoLateralScanPcap(): { name: string; bytes: Uint8Array }
   }
 
   return { name: 'lateral_scan_web_attack.pcap', bytes: assembleClassicPcap(recs) };
+}
+
+/** Realistic Extreme-Scale Stress Demo #3: 260+ Unique Hosts across Multiple /24 Subnets, 16 Active Sources, Massive Lateral SMB/RDP/SSH Sweep + Public C2 & Exfil */
+export function createDemoMegaScanPcap(): { name: string; bytes: Uint8Array } {
+  const baseMs = Date.UTC(2026, 11, 30, 8, 0, 0);
+  const recs: Array<{ tsMs: number; frame: Uint8Array; origLen?: number }> = [];
+  const enc = new TextEncoder();
+  const MAC_A = '00:50:56:cc:10:01';
+  const MAC_B = '00:50:56:cc:20:02';
+  const MAC_GW = '00:1b:54:cc:ff:fe';
+
+  // 1. Primary compromised worm/scanner 10.20.1.99 sweeps 180 internal IPs across THREE /24 subnets (SMB 445 + RDP 3389 + SSH 22)
+  const subnets = [
+    { prefix: '10.20.10', count: 80, port: 445 },
+    { prefix: '10.20.20', count: 60, port: 3389 },
+    { prefix: '172.16.88', count: 40, port: 22 },
+  ];
+  let idx = 0;
+  for (const s of subnets) {
+    for (let h = 1; h <= s.count; h++) {
+      idx++;
+      const tip = `${s.prefix}.${h}`;
+      const t = baseMs + idx * 140;
+      recs.push({
+        tsMs: t,
+        frame: buildIpv4Frame({ srcMac: MAC_A, dstMac: MAC_B, srcIp: '10.20.1.99', dstIp: tip, proto: 6, srcPort: 40000 + (idx % 20000), dstPort: s.port, tcpFlags: 0x02 }),
+      });
+      if (h % 4 === 0) {
+        recs.push({
+          tsMs: t + 18,
+          frame: buildIpv4Frame({ srcMac: MAC_B, dstMac: MAC_A, srcIp: tip, dstIp: '10.20.1.99', proto: 6, srcPort: s.port, dstPort: 40000 + (idx % 20000), tcpFlags: 0x12 }),
+          origLen: 1400,
+        });
+      }
+    }
+  }
+
+  // 2. Primary compromised host also has C2 beaconing + 320 KB asymmetric exfiltration to external attacker C2
+  const tlsExfil = buildTlsClientHelloPayload('sync-update.bad', 0x0303);
+  for (let b = 0; b < 6; b++) {
+    const t = baseMs + 4000 + b * 45000;
+    recs.push({ tsMs: t, frame: buildIpv4Frame({ srcMac: MAC_A, dstMac: MAC_GW, srcIp: '10.20.1.99', dstIp: '198.51.100.200', proto: 6, srcPort: 51000 + b, dstPort: 443, tcpFlags: 0x02 }) });
+    recs.push({ tsMs: t + 30, frame: buildIpv4Frame({ srcMac: MAC_A, dstMac: MAC_GW, srcIp: '10.20.1.99', dstIp: '198.51.100.200', proto: 6, srcPort: 51000 + b, dstPort: 443, tcpFlags: 0x18, payload: tlsExfil }), origLen: 1650 });
+    recs.push({ tsMs: t + 90, frame: buildIpv4Frame({ srcMac: MAC_GW, dstMac: MAC_A, srcIp: '198.51.100.200', dstIp: '10.20.1.99', proto: 6, srcPort: 443, dstPort: 51000 + b, tcpFlags: 0x18 }), origLen: 900 });
+  }
+  recs.push({ tsMs: baseMs + 110000, frame: buildIpv4Frame({ srcMac: MAC_A, dstMac: MAC_GW, srcIp: '10.20.1.99', dstIp: '203.0.113.250', proto: 6, srcPort: 52200, dstPort: 8443, tcpFlags: 0x02 }) });
+  for (let p = 0; p < 16; p++) {
+    recs.push({ tsMs: baseMs + 110200 + p * 600, frame: buildIpv4Frame({ srcMac: MAC_A, dstMac: MAC_GW, srcIp: '10.20.1.99', dstIp: '203.0.113.250', proto: 6, srcPort: 52200, dstPort: 8443, tcpFlags: 0x18, payload: enc.encode('EXFIL_CHUNK') }), origLen: 20480 });
+  }
+  recs.push({ tsMs: baseMs + 122000, frame: buildIpv4Frame({ srcMac: MAC_GW, dstMac: MAC_A, srcIp: '203.0.113.250', dstIp: '10.20.1.99', proto: 6, srcPort: 8443, dstPort: 52200, tcpFlags: 0x18 }), origLen: 3600 });
+
+  // 3. 15 additional active internal workstations talking to 35 diverse public SaaS/CDN IPs + 20 internal services + DNS
+  const publicBlocks = ['104.18.22', '140.82.121', '52.94.236', '151.101.65', '34.117.59'];
+  for (let s = 1; s <= 15; s++) {
+    const srcIp = `10.20.1.${10 + s}`;
+    // DNS lookup
+    recs.push({ tsMs: baseMs + s * 900, frame: buildIpv4Frame({ srcMac: MAC_B, dstMac: MAC_GW, srcIp, dstIp: '10.20.0.53', proto: 17, srcPort: 53000 + s, dstPort: 53, payload: buildDnsPacket(`svc-${s}.cloud.example`, 1) }), origLen: 120 });
+    // Connect to 3 external IPs each (~35 unique public targets total)
+    for (let k = 0; k < 3; k++) {
+      const pubPrefix = publicBlocks[(s + k) % publicBlocks.length];
+      const pubIp = `${pubPrefix}.${10 + ((s * 3 + k) % 12)}`;
+      const t = baseMs + 15000 + s * 3200 + k * 500;
+      recs.push({ tsMs: t, frame: buildIpv4Frame({ srcMac: MAC_B, dstMac: MAC_GW, srcIp, dstIp: pubIp, proto: 6, srcPort: 45000 + s * 10 + k, dstPort: 443, tcpFlags: 0x18 }), origLen: 3200 + s * 400 });
+      recs.push({ tsMs: t + 50, frame: buildIpv4Frame({ srcMac: MAC_GW, dstMac: MAC_B, srcIp: pubIp, dstIp: srcIp, proto: 6, srcPort: 443, dstPort: 45000 + s * 10 + k, tcpFlags: 0x18 }), origLen: 18000 + k * 6000 });
+    }
+    // Internal app/DB traffic
+    const dbIp = `10.20.30.${10 + (s % 12)}`;
+    recs.push({ tsMs: baseMs + 25000 + s * 1100, frame: buildIpv4Frame({ srcMac: MAC_B, dstMac: MAC_A, srcIp, dstIp: dbIp, proto: 6, srcPort: 46000 + s, dstPort: 5432, tcpFlags: 0x18 }), origLen: 8500 });
+    recs.push({ tsMs: baseMs + 25100 + s * 1100, frame: buildIpv4Frame({ srcMac: MAC_A, dstMac: MAC_B, srcIp: dbIp, dstIp: srcIp, proto: 6, srcPort: 5432, dstPort: 46000 + s, tcpFlags: 0x18 }), origLen: 42000 });
+  }
+
+  return { name: 'enterprise_mega_scan_260hosts.pcap', bytes: assembleClassicPcap(recs) };
 }

@@ -221,10 +221,14 @@ function HostNetworkGraph({
     }
 
     // Prioritize Remote IPs (Suspicious -> Public -> Private -> Loopback -> Connection Count)
+    // Hard safety cap (MAX_SAFE_GRAPH_IPS = 45) so Cytoscape dagre NEVER freezes even if a proxy/scanner hits 500+ IPs!
     const ipAggs = aggregateByRemoteIp(outbound);
     const MAX_DEFAULT_IPS = 20;
+    const MAX_SAFE_GRAPH_IPS = 45;
     const visibleIpAggs =
-      showAllTargets || focusTarget ? ipAggs : ipAggs.slice(0, MAX_DEFAULT_IPS);
+      showAllTargets || focusTarget
+        ? ipAggs.slice(0, MAX_SAFE_GRAPH_IPS)
+        : ipAggs.slice(0, MAX_DEFAULT_IPS);
     const allowedIps = new Set(visibleIpAggs.map((a) => a.remoteIp));
 
     // Merge all sockets per (hostId, pid, remoteIp) into ONE single aggregated edge!
@@ -445,14 +449,22 @@ function HostNetworkGraph({
           )}
         </div>
         <div className="flex items-center gap-2">
-          {hiddenIpCount > 0 && (
+          {hiddenIpCount > 0 && !showAllTargets && !focusTarget && (
             <button
               onClick={onToggleShowAll}
               className="px-2.5 py-1 rounded-lg font-medium cursor-pointer"
               style={{ backgroundColor: 'var(--orange-soft)', color: 'var(--orange)' }}
             >
-              + 展开其余 {hiddenIpCount} 个目标
+              + 展开更多（上限 Top 45 / 共 {totalUniqueIps}）
             </button>
+          )}
+          {hiddenIpCount > 0 && (showAllTargets || focusTarget) && (
+            <span
+              className="px-2.5 py-1 rounded-lg font-medium"
+              style={{ backgroundColor: 'var(--amber-soft)', color: 'var(--amber)' }}
+            >
+              已保护性收敛至 Top 45（其余 {hiddenIpCount} 个请在下方列表翻页/检索）
+            </span>
           )}
           {showAllTargets && totalUniqueIps > 20 && !focusTarget && (
             <button
@@ -534,6 +546,9 @@ export function HostTriageView({
   const [rareOnly, setRareOnly] = useState(true);
   const [tlKind, setTlKind] = useState<string>('all');
   const [tlHighOnly, setTlHighOnly] = useState(false);
+  const [netListLimit, setNetListLimit] = useState(80);
+  const [tlLimit, setTlLimit] = useState(100);
+  const [stackLimit, setStackLimit] = useState(100);
   const [collapsedPids, setCollapsedPids] = useState<Set<string>>(new Set());
   const addInputRef = useRef<HTMLInputElement>(null);
 
@@ -2187,7 +2202,7 @@ export function HostTriageView({
                           </td>
                         </tr>
                       ) : (
-                        remoteIpAggs.map((agg) => {
+                        remoteIpAggs.slice(0, netListLimit).map((agg) => {
                           const rowKey = `ip:${agg.remoteIp}`;
                           const expanded = expandedNetRows.has(rowKey);
                           const sb = SCOPE_BADGE[agg.scope];
@@ -2378,6 +2393,17 @@ export function HostTriageView({
                       )}
                     </tbody>
                   </table>
+                  {remoteIpAggs.length > netListLimit && (
+                    <div className="px-4 py-3 flex items-center justify-between text-[12px]" style={{ borderTop: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+                      <span>当前展示 Top {netListLimit} / 共 {remoteIpAggs.length.toLocaleString()} 个远端目标 IP</span>
+                      <button
+                        onClick={() => setNetListLimit((n) => n + 100)}
+                        className="apple-btn-secondary px-3 py-1 text-[12px]"
+                      >
+                        再加载 100 个 IP
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2412,7 +2438,7 @@ export function HostTriageView({
                           </td>
                         </tr>
                       ) : (
-                        netProcAggs.map((proc) => {
+                        netProcAggs.slice(0, netListLimit).map((proc) => {
                           const rowKey = `proc:${proc.key}`;
                           const expanded = expandedNetRows.has(rowKey);
                           return (
@@ -2627,6 +2653,17 @@ export function HostTriageView({
                       )}
                     </tbody>
                   </table>
+                  {netProcAggs.length > netListLimit && (
+                    <div className="px-4 py-3 flex items-center justify-between text-[12px]" style={{ borderTop: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+                      <span>当前展示 Top {netListLimit} / 共 {netProcAggs.length.toLocaleString()} 个联网进程</span>
+                      <button
+                        onClick={() => setNetListLimit((n) => n + 100)}
+                        className="apple-btn-secondary px-3 py-1 text-[12px]"
+                      >
+                        再加载 100 个进程
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -3123,7 +3160,7 @@ export function HostTriageView({
               className="relative pl-6 space-y-3"
               style={{ borderLeft: '2px solid var(--border-strong)' }}
             >
-              {activeTimeline.map((ev) => {
+              {activeTimeline.slice(0, tlLimit).map((ev) => {
                 const dotColor =
                   ev.severity === 'critical'
                     ? 'var(--red-solid)'
@@ -3198,6 +3235,16 @@ export function HostTriageView({
                 );
               })}
             </div>
+            {activeTimeline.length > tlLimit && (
+              <div className="text-center pt-2">
+                <button
+                  onClick={() => setTlLimit((n) => n + 120)}
+                  className="apple-btn-secondary px-4 py-1.5 text-[12px]"
+                >
+                  加载更多时间线事件（已显示 {tlLimit} / 共 {activeTimeline.length.toLocaleString()}）
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -3306,7 +3353,7 @@ export function HostTriageView({
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredStacking.map((s) => (
+                      {filteredStacking.slice(0, stackLimit).map((s) => (
                         <tr
                           key={s.key}
                           className="transition hover:bg-[var(--bg-hover)]"
@@ -3360,7 +3407,7 @@ export function HostTriageView({
                           </td>
                           <td className="py-2.5 px-4">
                             <div className="flex flex-wrap gap-1.5">
-                              {s.hosts.map((hn) => (
+                              {s.hosts.slice(0, 12).map((hn) => (
                                 <span
                                   key={hn}
                                   className="px-2 py-0.5 rounded-full text-[11px] font-medium"
@@ -3372,12 +3419,28 @@ export function HostTriageView({
                                   {hn}
                                 </span>
                               ))}
+                              {s.hosts.length > 12 && (
+                                <span className="px-2 py-0.5 rounded-full text-[11px] font-mono" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-tertiary)' }}>
+                                  +{s.hosts.length - 12} 台
+                                </span>
+                              )}
                             </div>
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
+                  {filteredStacking.length > stackLimit && (
+                    <div className="px-4 py-3 flex items-center justify-between text-[12px]" style={{ borderTop: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+                      <span>当前展示前 {stackLimit} / 共 {filteredStacking.length.toLocaleString()} 项对比资产</span>
+                      <button
+                        onClick={() => setStackLimit((n) => n + 120)}
+                        className="apple-btn-secondary px-3 py-1 text-[12px]"
+                      >
+                        再加载 120 项
+                      </button>
+                    </div>
+                  )}
                 </div>
               </>
             )}

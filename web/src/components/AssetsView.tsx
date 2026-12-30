@@ -39,6 +39,7 @@ export function AssetsView({
   const [search, setSearch] = useState('');
   const [tags, setTags] = useState<Set<QuickTag>>(new Set());
   const [sortBy, setSortBy] = useState<'risks' | 'name' | 'inbound'>('risks');
+  const [displayLimit, setDisplayLimit] = useState(120);
 
   const refMs = Date.parse(collectedAt) || Date.now();
 
@@ -230,7 +231,7 @@ export function AssetsView({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
-              {filtered.slice(0, 300).map((node) => {
+              {filtered.slice(0, displayLimit).map((node) => {
                 const risks = nodeRiskMap.get(node.id) || [];
                 const inCount = engine.getInEdges(node.id).length;
                 const outCount = engine.getOutEdges(node.id).length;
@@ -358,9 +359,17 @@ export function AssetsView({
             </tbody>
           </table>
         </div>
-        {filtered.length > 300 && (
-          <div className="px-4 py-3 text-center text-xs text-[var(--text-tertiary)] border-t border-[var(--border)]">
-            仅展示前 300 条，完整清单可点击右上角导出 CSV。
+        {filtered.length > displayLimit && (
+          <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)] border-t border-[var(--border)]">
+            <span>
+              当前展示前 {displayLimit.toLocaleString()} / 共 {filtered.length.toLocaleString()} 项资产（支持导出全量 CSV）
+            </span>
+            <button
+              onClick={() => setDisplayLimit((n) => n + 150)}
+              className="apple-btn-secondary px-3 py-1 text-xs"
+            >
+              再加载 150 项
+            </button>
           </div>
         )}
       </div>

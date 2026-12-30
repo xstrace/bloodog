@@ -32,6 +32,7 @@ import {
   analyzePcapBytes,
   createDemoAptExfilPcap,
   createDemoLateralScanPcap,
+  createDemoMegaScanPcap,
   type PcapAnalysisResult,
   type PcapFlow,
 } from '../engine/pcapAnalyzer';
@@ -155,6 +156,14 @@ export function PcapAnalyzerView({
   const [selectedIp, setSelectedIp] = useState<string | null>(null);
   const [flowQuery, setFlowQuery] = useState('');
   const [flowDir, setFlowDir] = useState<'all' | 'outbound' | 'internal' | 'suspicious'>('all');
+  const [flowsLimit, setFlowsLimit] = useState(100);
+  const [hostQuery, setHostQuery] = useState('');
+  const [hostsLimit, setHostsLimit] = useState(60);
+  const [dnsQuery, setDnsQuery] = useState('');
+  const [dnsLimit, setDnsLimit] = useState(60);
+  const [tlsLimit, setTlsLimit] = useState(60);
+  const [httpLimit, setHttpLimit] = useState(60);
+  const [findingsLimit, setFindingsLimit] = useState(60);
   const [expandedFlowId, setExpandedFlowId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -185,16 +194,44 @@ export function PcapAnalyzerView({
     });
   }, [active, selectedIp, flowDir, flowQuery]);
 
+  const filteredHosts = useMemo(() => {
+    if (!active) return [];
+    const q = hostQuery.trim().toLowerCase();
+    if (!q) return active.hosts;
+    return active.hosts.filter((h) =>
+      `${h.ip} ${h.role} ${h.domains.join(' ')} ${h.protocols.join(' ')} ${h.ja3Hashes.join(' ')}`.toLowerCase().includes(q),
+    );
+  }, [active, hostQuery]);
+
+  const filteredDns = useMemo(() => {
+    if (!active) return [];
+    const q = dnsQuery.trim().toLowerCase();
+    if (!q) return active.dnsRecords;
+    return active.dnsRecords.filter((d) =>
+      `${d.domain} ${d.resolvedIps.join(' ')} ${d.clients.join(' ')} ${d.suspicious || ''}`.toLowerCase().includes(q),
+    );
+  }, [active, dnsQuery]);
+
   const copyText = (key: string, val: string) => {
     navigator.clipboard?.writeText(val);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 1500);
   };
 
-  const loadDemo = (kind: 'apt' | 'scan') => {
-    const sample = kind === 'apt' ? createDemoAptExfilPcap() : createDemoLateralScanPcap();
+  const loadDemo = (kind: 'apt' | 'scan' | 'mega') => {
+    const sample =
+      kind === 'apt'
+        ? createDemoAptExfilPcap()
+        : kind === 'scan'
+          ? createDemoLateralScanPcap()
+          : createDemoMegaScanPcap();
     const res = analyzePcapBytes(sample.name, sample.bytes);
     setSelectedIp(null);
+    setFlowsLimit(100);
+    setHostsLimit(60);
+    setDnsLimit(60);
+    setTlsLimit(60);
+    setHttpLimit(60);
     setTab('visual');
     onAddCapture(res);
   };
@@ -307,6 +344,13 @@ export function PcapAnalyzerView({
               >
                 <Play className="w-3.5 h-3.5" style={{ color: 'var(--orange)' }} />
                 内网端口扫描 + SQLi + ICMP 隧道 (.pcap)
+              </button>
+              <button
+                onClick={() => loadDemo('mega')}
+                className="apple-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[12px]"
+              >
+                <Layers className="w-3.5 h-3.5" style={{ color: 'var(--indigo)' }} />
+                260+ 主机大规模扫描风暴演练包 (.pcap)
               </button>
             </div>
           </div>
@@ -527,12 +571,33 @@ export function PcapAnalyzerView({
             <button onClick={() => loadDemo('scan')} className="apple-btn-secondary px-2 py-0.5 text-[11px]">
               扫描入侵包
             </button>
+            <button onClick={() => loadDemo('mega')} className="apple-btn-secondary px-2 py-0.5 text-[11px]">
+              260+ 主机风暴
+            </button>
           </div>
         </div>
       </div>
 
       {/* Main Workspace */}
       <div className="flex-1 p-6 lg:p-7 max-w-[1440px] w-full mx-auto space-y-5">
+        {/* Transparent Scale / Truncation Warnings Banner for Extreme Captures */}
+        {active.scaleWarnings && active.scaleWarnings.length > 0 && (
+          <div
+            className="rounded-2xl px-4 py-3 text-[12px] space-y-1"
+            style={{
+              backgroundColor: active.truncatedFlows ? 'var(--amber-soft)' : 'var(--indigo-soft)',
+              border: `1px solid ${active.truncatedFlows ? 'var(--amber-border)' : 'var(--indigo-border)'}`,
+              color: active.truncatedFlows ? 'var(--amber)' : 'var(--indigo)',
+            }}
+          >
+            {active.scaleWarnings.map((w, idx) => (
+              <div key={idx} className="flex items-start gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{w}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {/* Focused Host Drill-Down Banner (appears whenever an IP is clicked!) */}
         {selectedHostInfo && (
           <div
@@ -788,7 +853,7 @@ export function PcapAnalyzerView({
               </div>
             ) : (
               <div className="space-y-3">
-                {active.findings.map((f) => (
+                {active.findings.slice(0, findingsLimit).map((f) => (
                   <div
                     key={f.id}
                     className="rounded-xl p-4 space-y-2.5"
@@ -839,6 +904,16 @@ export function PcapAnalyzerView({
                     </div>
                   </div>
                 ))}
+                {active.findings.length > findingsLimit && (
+                  <div className="text-center pt-1">
+                    <button
+                      onClick={() => setFindingsLimit((n) => n + 60)}
+                      className="apple-btn-secondary px-4 py-1.5 text-[12px]"
+                    >
+                      加载更多告警（已显示 {findingsLimit} / {active.findings.length}）
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -894,7 +969,7 @@ export function PcapAnalyzerView({
                   </tr>
                 </thead>
                 <tbody className="font-mono">
-                  {filteredFlows.slice(0, 150).map((fl) => {
+                  {filteredFlows.slice(0, flowsLimit).map((fl) => {
                     const dm = DIR_META[fl.direction];
                     const isOpen = expandedFlowId === fl.id;
                     const susp = fl.suspiciousReasons.length > 0;
@@ -1010,6 +1085,17 @@ export function PcapAnalyzerView({
                 </tbody>
               </table>
             </div>
+            {filteredFlows.length > flowsLimit && (
+              <div className="flex items-center justify-between text-[12px] px-1" style={{ color: 'var(--text-secondary)' }}>
+                <span>已显示前 {flowsLimit.toLocaleString()} 条，共匹配 {filteredFlows.length.toLocaleString()} 条双向会话</span>
+                <button
+                  onClick={() => setFlowsLimit((n) => n + 150)}
+                  className="apple-btn-secondary px-3.5 py-1.5 text-[12px]"
+                >
+                  再加载 150 条会话
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -1018,9 +1104,24 @@ export function PcapAnalyzerView({
           <div className="space-y-5">
             {/* Hosts Top Talkers & Upload Asymmetry */}
             <div className="apple-card rounded-2xl overflow-hidden">
-              <div className="px-5 py-3.5 text-[14.5px] font-semibold flex items-center gap-2" style={{ backgroundColor: 'var(--bg-surface-alt)', borderBottom: '1px solid var(--border)' }}>
-                <Server className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-                通信主机画像与上下行失衡排行 ({active.hosts.length} 台 · 点击 IP 聚焦流向图)
+              <div className="px-5 py-3.5 text-[14.5px] font-semibold flex flex-wrap items-center justify-between gap-3" style={{ backgroundColor: 'var(--bg-surface-alt)', borderBottom: '1px solid var(--border)' }}>
+                <span className="flex items-center gap-2">
+                  <Server className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                  通信主机画像与上下行失衡排行 ({filteredHosts.length} / {active.hosts.length} 台 · 点击 IP 聚焦流向图)
+                </span>
+                <div className="relative w-64 font-normal">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-tertiary)' }} />
+                  <input
+                    type="text"
+                    value={hostQuery}
+                    onChange={(e) => {
+                      setHostQuery(e.target.value);
+                      setHostsLimit(60);
+                    }}
+                    placeholder="检索 IP / 域名 / 协议 / JA3..."
+                    className="apple-input w-full pl-8 pr-3 py-1 text-[12px]"
+                  />
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-[12px] text-left">
@@ -1037,7 +1138,7 @@ export function PcapAnalyzerView({
                     </tr>
                   </thead>
                   <tbody className="font-mono">
-                    {active.hosts.slice(0, 60).map((h) => (
+                    {filteredHosts.slice(0, hostsLimit).map((h) => (
                       <tr
                         key={h.ip}
                         onClick={() => focusIpInVisual(h.ip)}
@@ -1078,20 +1179,45 @@ export function PcapAnalyzerView({
                   </tbody>
                 </table>
               </div>
+              {filteredHosts.length > hostsLimit && (
+                <div className="px-5 py-3 flex items-center justify-between text-[12px]" style={{ borderTop: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+                  <span>当前展示 {hostsLimit} / 共 {filteredHosts.length} 台活跃主机</span>
+                  <button
+                    onClick={() => setHostsLimit((n) => n + 100)}
+                    className="apple-btn-secondary px-3.5 py-1 text-[12px]"
+                  >
+                    再加载 100 台主机
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* DNS & TLS JA3 side-by-side */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="apple-card rounded-2xl p-5 space-y-3">
-                <h3 className="text-[14.5px] font-semibold flex items-center gap-2">
-                  <Radio className="w-4 h-4" style={{ color: 'var(--purple)' }} />
-                  DNS 域名解析与隧道检测 ({active.dnsRecords.length})
-                </h3>
-                {active.dnsRecords.length === 0 ? (
-                  <div className="text-[12.5px]" style={{ color: 'var(--text-tertiary)' }}>未捕获 DNS 流量。</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-[14.5px] font-semibold flex items-center gap-2">
+                    <Radio className="w-4 h-4" style={{ color: 'var(--purple)' }} />
+                    DNS 域名解析与隧道检测 ({filteredDns.length})
+                  </h3>
+                  {active.dnsRecords.length > 10 && (
+                    <input
+                      type="text"
+                      value={dnsQuery}
+                      onChange={(e) => {
+                        setDnsQuery(e.target.value);
+                        setDnsLimit(60);
+                      }}
+                      placeholder="过滤域名/IP..."
+                      className="apple-input px-2.5 py-1 text-[11.5px] w-40"
+                    />
+                  )}
+                </div>
+                {filteredDns.length === 0 ? (
+                  <div className="text-[12.5px]" style={{ color: 'var(--text-tertiary)' }}>未捕获匹配 DNS 流量。</div>
                 ) : (
                   <div className="space-y-2 max-h-80 overflow-y-auto text-[12px]">
-                    {active.dnsRecords.slice(0, 50).map((d) => (
+                    {filteredDns.slice(0, dnsLimit).map((d) => (
                       <div
                         key={d.domain}
                         className="p-3 rounded-xl space-y-1"
@@ -1120,6 +1246,14 @@ export function PcapAnalyzerView({
                         )}
                       </div>
                     ))}
+                    {filteredDns.length > dnsLimit && (
+                      <button
+                        onClick={() => setDnsLimit((n) => n + 80)}
+                        className="w-full apple-btn-secondary py-1.5 text-[11.5px]"
+                      >
+                        加载更多 DNS 记录（已显示 {dnsLimit} / {filteredDns.length}）
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1133,7 +1267,7 @@ export function PcapAnalyzerView({
                   <div className="text-[12.5px]" style={{ color: 'var(--text-tertiary)' }}>未捕获 TLS ClientHello 握手。</div>
                 ) : (
                   <div className="space-y-2 max-h-80 overflow-y-auto text-[12px]">
-                    {active.tlsSessions.map((t, idx) => (
+                    {active.tlsSessions.slice(0, tlsLimit).map((t, idx) => (
                       <div
                         key={`${t.sni}_${t.ja3}_${idx}`}
                         className="p-3 rounded-xl space-y-1"
@@ -1160,6 +1294,14 @@ export function PcapAnalyzerView({
                         )}
                       </div>
                     ))}
+                    {active.tlsSessions.length > tlsLimit && (
+                      <button
+                        onClick={() => setTlsLimit((n) => n + 80)}
+                        className="w-full apple-btn-secondary py-1.5 text-[11.5px]"
+                      >
+                        加载更多 TLS 指纹（已显示 {tlsLimit} / {active.tlsSessions.length}）
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1170,7 +1312,7 @@ export function PcapAnalyzerView({
               <div className="apple-card rounded-2xl p-5 space-y-3">
                 <h3 className="text-[14.5px] font-semibold">HTTP 明文请求流与凭据审计 ({active.httpEvents.length})</h3>
                 <div className="space-y-2 max-h-72 overflow-y-auto text-[12px] font-mono">
-                  {active.httpEvents.map((h, i) => (
+                  {active.httpEvents.slice(0, httpLimit).map((h, i) => (
                     <div
                       key={i}
                       className="p-3 rounded-xl space-y-1"
@@ -1191,6 +1333,14 @@ export function PcapAnalyzerView({
                       {h.suspicious && <div className="font-sans text-[11.5px] font-semibold" style={{ color: 'var(--red)' }}>⚠ {h.suspicious}</div>}
                     </div>
                   ))}
+                  {active.httpEvents.length > httpLimit && (
+                    <button
+                      onClick={() => setHttpLimit((n) => n + 80)}
+                      className="w-full apple-btn-secondary py-1.5 font-sans text-[11.5px]"
+                    >
+                      加载更多 HTTP 请求（已显示 {httpLimit} / {active.httpEvents.length}）
+                    </button>
+                  )}
                 </div>
               </div>
             )}
