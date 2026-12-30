@@ -40,7 +40,6 @@ export function CollectorGuidePanel({
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const activeId: CollectorId = mode === 'ad' ? 'ad' : selectedOs;
@@ -350,24 +349,14 @@ export function CollectorGuidePanel({
             </div>
           )}
 
-          {/* Generous Centered Upload Dropzone (shown in empty state) */}
+          {/* Generous Centered Upload Dropzone (shown in empty state; drag-and-drop handled globally by App) */}
           {onUploadFiles && !compact && (
             <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragging(false);
-                if (e.dataTransfer.files?.length) onUploadFiles(e.dataTransfer.files);
-              }}
               onClick={() => fileRef.current?.click()}
-              className="rounded-2xl px-8 py-10 text-center cursor-pointer transition"
+              className="rounded-2xl px-8 py-10 text-center cursor-pointer transition hover:opacity-95"
               style={{
-                border: `2px dashed ${dragging ? 'var(--accent)' : 'var(--border-strong)'}`,
-                backgroundColor: dragging ? 'var(--accent-soft)' : 'var(--bg-surface-alt)',
+                border: '2px dashed var(--border-strong)',
+                backgroundColor: 'var(--bg-surface-alt)',
               }}
             >
               <input

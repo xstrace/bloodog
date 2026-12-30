@@ -55,6 +55,24 @@ import { LoadingProgressOverlay } from './components/LoadingProgressOverlay';
 import { NodeInspector } from './components/NodeInspector';
 import { NODE_STYLE_META, type ThemeMode } from './components/uiTheme';
 
+function mergeArtifacts(
+  prev: ArtifactAnalysisResult[],
+  incoming: ArtifactAnalysisResult[],
+): ArtifactAnalysisResult[] {
+  const seen = new Set<string>();
+  const dedupedIncoming: ArtifactAnalysisResult[] = [];
+  for (const item of incoming) {
+    const key = `${item.fileName}::${item.hashes.sha256}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    dedupedIncoming.push(item);
+  }
+  return [
+    ...dedupedIncoming,
+    ...prev.filter((a) => !seen.has(`${a.fileName}::${a.hashes.sha256}`)),
+  ];
+}
+
 function getInitialTheme(): ThemeMode {
   try {
     const saved = window.localStorage.getItem('bloodog-theme');
@@ -154,9 +172,10 @@ export function App() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Global full-window Drag & Drop so users NEVER have to scroll back to top to upload files!
+  // Global full-window Drag & Drop (single source of truth across all modules so drops never fire twice!)
   const handleGlobalFileDrop = async (files: FileList) => {
     if (!files || files.length === 0) return;
+    setCollectorModal(null);
     if (module === 'file') {
       const newFiles: ArtifactAnalysisResult[] = [];
       const errors: string[] = [];
@@ -174,7 +193,7 @@ export function App() {
           }
         }
         if (newFiles.length > 0) {
-          setArtifacts((prev) => [...newFiles, ...prev]);
+          setArtifacts((prev) => mergeArtifacts(prev, newFiles));
           setActiveArtifactId(newFiles[0].id);
           showToast(`已完成 ${newFiles.length} 个文件的深度分析`);
         }
@@ -186,6 +205,9 @@ export function App() {
     }
     await handleEvidenceUpload(files, module === 'host' ? 'host' : module === 'ad' ? 'ad' : undefined);
   };
+
+  const globalDropHandlerRef = useRef(handleGlobalFileDrop);
+  globalDropHandlerRef.current = handleGlobalFileDrop;
 
   useEffect(() => {
     const hasFiles = (e: DragEvent) =>
@@ -212,7 +234,7 @@ export function App() {
       dragDepthRef.current = 0;
       setGlobalDragging(false);
       if (e.dataTransfer?.files?.length) {
-        handleGlobalFileDrop(e.dataTransfer.files);
+        globalDropHandlerRef.current(e.dataTransfer.files);
       }
     };
 
@@ -226,7 +248,7 @@ export function App() {
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
     };
-  });
+  }, []);
 
   const globalResults = useMemo(() => {
     if (!engine || !globalQuery.trim()) return [];
@@ -288,7 +310,7 @@ export function App() {
         });
       }
       if (newFiles.length > 0) {
-        setArtifacts((prev) => [...newFiles, ...prev]);
+        setArtifacts((prev) => mergeArtifacts(prev, newFiles));
         setActiveArtifactId(newFiles[0].id);
       }
 
@@ -763,7 +785,7 @@ export function App() {
               activeId={activeArtifactId}
               onSelectArtifact={setActiveArtifactId}
               onAddArtifacts={(items) => {
-                setArtifacts((prev) => [...items, ...prev]);
+                setArtifacts((prev) => mergeArtifacts(prev, items));
                 if (items[0]) setActiveArtifactId(items[0].id);
               }}
               onRemoveArtifact={(id) => {

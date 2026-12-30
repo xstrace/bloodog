@@ -91,7 +91,6 @@ export function FileAnalyzerView({
   onRemoveArtifact,
   onHuntIoc,
 }: FileAnalyzerViewProps) {
-  const [dragging, setDragging] = useState(false);
   const [detailTab, setDetailTab] = useState<DetailTab>('overview');
   const [stringQuery, setStringQuery] = useState('');
   const [stringCat, setStringCat] = useState<'all' | 'urls' | 'ips' | 'paths' | 'registry' | 'commands'>('all');
@@ -219,6 +218,14 @@ export function FileAnalyzerView({
     return null;
   }, [active]);
 
+  useEffect(() => {
+    setHexPage(0);
+    setXorResults(null);
+    if (!deepTabMeta && detailTab === 'deep') {
+      setDetailTab('overview');
+    }
+  }, [activeId, deepTabMeta]);
+
   const demoButtons = (
     <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11.5px]">
       <span style={{ color: 'var(--text-tertiary)' }}>演示样本：</span>
@@ -313,21 +320,11 @@ export function FileAnalyzerView({
           </div>
 
           <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragging(false);
-              handleFilesUpload(e.dataTransfer.files);
-            }}
             onClick={() => fileInputRef.current?.click()}
-            className="rounded-2xl px-8 py-14 text-center cursor-pointer transition space-y-3"
+            className="rounded-2xl px-8 py-14 text-center cursor-pointer transition space-y-3 hover:opacity-95"
             style={{
-              border: `2px dashed ${dragging ? 'var(--accent)' : 'var(--border-strong)'}`,
-              backgroundColor: dragging ? 'var(--accent-soft)' : 'var(--bg-surface-alt)',
+              border: '2px dashed var(--border-strong)',
+              backgroundColor: 'var(--bg-surface-alt)',
             }}
           >
             <div
