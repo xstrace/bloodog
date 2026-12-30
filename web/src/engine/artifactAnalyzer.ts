@@ -65,67 +65,75 @@ function toHexBytes(bytes: Uint8Array): string {
   return out;
 }
 
-export function computeMD5(data: Uint8Array): string {
-  const s = [
-    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
-    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-  ];
+const MD5_S = [
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+  5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+const MD5_K = (() => {
   const K = new Uint32Array(64);
-  for (let i = 0; i < 64; i++) {
-    K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
-  }
+  for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
+  return K;
+})();
 
+/** Zero-copy streaming MD5 (register-friendly inline loop, allocates only <=128B tail padding) */
+export function computeMD5(data: Uint8Array): string {
   const origLen = data.length;
-  const padLen = (((origLen + 8) >>> 6) + 1) * 64;
-  const buf = new Uint8Array(padLen);
-  buf.set(data);
-  buf[origLen] = 0x80;
-  const dv = new DataView(buf.buffer);
-  const bitLenLo = (origLen * 8) >>> 0;
-  const bitLenHi = Math.floor((origLen * 8) / 0x100000000) >>> 0;
-  dv.setUint32(padLen - 8, bitLenLo, true);
-  dv.setUint32(padLen - 4, bitLenHi, true);
+  const fullEnd = origLen & ~63;
+  const rem = origLen - fullEnd;
+  const tailLen = rem < 56 ? 64 : 128;
+  const tail = new Uint8Array(tailLen);
+  if (rem > 0) tail.set(data.subarray(fullEnd));
+  tail[rem] = 0x80;
+  const tailDv = new DataView(tail.buffer);
+  tailDv.setUint32(tailLen - 8, (origLen * 8) >>> 0, true);
+  tailDv.setUint32(tailLen - 4, Math.floor((origLen * 8) / 0x100000000) >>> 0, true);
 
   let a0 = 0x67452301;
   let b0 = 0xefcdab89;
   let c0 = 0x98badcfe;
   let d0 = 0x10325476;
-
   const M = new Uint32Array(16);
-  for (let offset = 0; offset < padLen; offset += 64) {
-    for (let j = 0; j < 16; j++) M[j] = dv.getUint32(offset + j * 4, true);
-    let A = a0;
-    let B = b0;
-    let C = c0;
-    let D = d0;
-    for (let i = 0; i < 64; i++) {
-      let F = 0;
-      let g = 0;
-      if (i < 16) {
-        F = (B & C) | (~B & D);
-        g = i;
-      } else if (i < 32) {
-        F = (D & B) | (~D & C);
-        g = (5 * i + 1) % 16;
-      } else if (i < 48) {
-        F = B ^ C ^ D;
-        g = (3 * i + 5) % 16;
-      } else {
-        F = C ^ (B | ~D);
-        g = (7 * i) % 16;
+  const dataDv = fullEnd > 0 ? new DataView(data.buffer, data.byteOffset, data.byteLength) : null;
+
+  for (let pass = 0; pass < 2; pass++) {
+    const dv = pass === 0 ? dataDv : tailDv;
+    if (!dv) continue;
+    const limit = pass === 0 ? fullEnd : tailLen;
+    for (let offset = 0; offset < limit; offset += 64) {
+      for (let j = 0; j < 16; j++) M[j] = dv.getUint32(offset + j * 4, true);
+      let A = a0;
+      let B = b0;
+      let C = c0;
+      let D = d0;
+      for (let i = 0; i < 64; i++) {
+        let F = 0;
+        let g = 0;
+        if (i < 16) {
+          F = (B & C) | (~B & D);
+          g = i;
+        } else if (i < 32) {
+          F = (D & B) | (~D & C);
+          g = (5 * i + 1) % 16;
+        } else if (i < 48) {
+          F = B ^ C ^ D;
+          g = (3 * i + 5) % 16;
+        } else {
+          F = C ^ (B | ~D);
+          g = (7 * i) % 16;
+        }
+        F = (F + A + MD5_K[i] + M[g]) >>> 0;
+        A = D;
+        D = C;
+        C = B;
+        B = (B + ((F << MD5_S[i]) | (F >>> (32 - MD5_S[i])))) >>> 0;
       }
-      F = (F + A + K[i] + M[g]) >>> 0;
-      A = D;
-      D = C;
-      C = B;
-      B = (B + ((F << s[i]) | (F >>> (32 - s[i])))) >>> 0;
+      a0 = (a0 + A) >>> 0;
+      b0 = (b0 + B) >>> 0;
+      c0 = (c0 + C) >>> 0;
+      d0 = (d0 + D) >>> 0;
     }
-    a0 = (a0 + A) >>> 0;
-    b0 = (b0 + B) >>> 0;
-    c0 = (c0 + C) >>> 0;
-    d0 = (d0 + D) >>> 0;
   }
 
   const out = new Uint8Array(16);
@@ -137,64 +145,71 @@ export function computeMD5(data: Uint8Array): string {
   return toHexBytes(out);
 }
 
+/** Zero-copy streaming SHA-1 (register-friendly inline loop, allocates only <=128B tail padding) */
 export function computeSHA1(data: Uint8Array): string {
   const origLen = data.length;
-  const padLen = (((origLen + 8) >>> 6) + 1) * 64;
-  const buf = new Uint8Array(padLen);
-  buf.set(data);
-  buf[origLen] = 0x80;
-  const dv = new DataView(buf.buffer);
-  const bitLenHi = Math.floor((origLen * 8) / 0x100000000) >>> 0;
-  const bitLenLo = (origLen * 8) >>> 0;
-  dv.setUint32(padLen - 8, bitLenHi, false);
-  dv.setUint32(padLen - 4, bitLenLo, false);
+  const fullEnd = origLen & ~63;
+  const rem = origLen - fullEnd;
+  const tailLen = rem < 56 ? 64 : 128;
+  const tail = new Uint8Array(tailLen);
+  if (rem > 0) tail.set(data.subarray(fullEnd));
+  tail[rem] = 0x80;
+  const tailDv = new DataView(tail.buffer);
+  tailDv.setUint32(tailLen - 8, Math.floor((origLen * 8) / 0x100000000) >>> 0, false);
+  tailDv.setUint32(tailLen - 4, (origLen * 8) >>> 0, false);
 
   let h0 = 0x67452301;
   let h1 = 0xefcdab89;
   let h2 = 0x98badcfe;
   let h3 = 0x10325476;
   let h4 = 0xc3d2e1f0;
-
   const W = new Uint32Array(80);
-  for (let offset = 0; offset < padLen; offset += 64) {
-    for (let i = 0; i < 16; i++) W[i] = dv.getUint32(offset + i * 4, false);
-    for (let i = 16; i < 80; i++) {
-      const x = W[i - 3] ^ W[i - 8] ^ W[i - 14] ^ W[i - 16];
-      W[i] = ((x << 1) | (x >>> 31)) >>> 0;
-    }
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    for (let i = 0; i < 80; i++) {
-      let f = 0;
-      let k = 0;
-      if (i < 20) {
-        f = (b & c) | (~b & d);
-        k = 0x5a827999;
-      } else if (i < 40) {
-        f = b ^ c ^ d;
-        k = 0x6ed9eba1;
-      } else if (i < 60) {
-        f = (b & c) | (b & d) | (c & d);
-        k = 0x8f1bbcdc;
-      } else {
-        f = b ^ c ^ d;
-        k = 0xca62c1d6;
+  const dataDv = fullEnd > 0 ? new DataView(data.buffer, data.byteOffset, data.byteLength) : null;
+
+  for (let pass = 0; pass < 2; pass++) {
+    const dv = pass === 0 ? dataDv : tailDv;
+    if (!dv) continue;
+    const limit = pass === 0 ? fullEnd : tailLen;
+    for (let offset = 0; offset < limit; offset += 64) {
+      for (let i = 0; i < 16; i++) W[i] = dv.getUint32(offset + i * 4, false);
+      for (let i = 16; i < 80; i++) {
+        const x = W[i - 3] ^ W[i - 8] ^ W[i - 14] ^ W[i - 16];
+        W[i] = ((x << 1) | (x >>> 31)) >>> 0;
       }
-      const temp = ((((a << 5) | (a >>> 27)) >>> 0) + f + e + k + W[i]) >>> 0;
-      e = d;
-      d = c;
-      c = ((b << 30) | (b >>> 2)) >>> 0;
-      b = a;
-      a = temp;
+      let a = h0;
+      let b = h1;
+      let c = h2;
+      let d = h3;
+      let e = h4;
+      for (let i = 0; i < 80; i++) {
+        let f = 0;
+        let k = 0;
+        if (i < 20) {
+          f = (b & c) | (~b & d);
+          k = 0x5a827999;
+        } else if (i < 40) {
+          f = b ^ c ^ d;
+          k = 0x6ed9eba1;
+        } else if (i < 60) {
+          f = (b & c) | (b & d) | (c & d);
+          k = 0x8f1bbcdc;
+        } else {
+          f = b ^ c ^ d;
+          k = 0xca62c1d6;
+        }
+        const temp = ((((a << 5) | (a >>> 27)) >>> 0) + f + e + k + W[i]) >>> 0;
+        e = d;
+        d = c;
+        c = ((b << 30) | (b >>> 2)) >>> 0;
+        b = a;
+        a = temp;
+      }
+      h0 = (h0 + a) >>> 0;
+      h1 = (h1 + b) >>> 0;
+      h2 = (h2 + c) >>> 0;
+      h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0;
     }
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
   }
 
   const out = new Uint8Array(20);
@@ -218,17 +233,18 @@ const SHA256_K = new Uint32Array([
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
+/** Zero-copy streaming SHA-256 (register-friendly inline loop, allocates only <=128B tail padding) */
 export function computeSHA256(data: Uint8Array): string {
   const origLen = data.length;
-  const padLen = (((origLen + 8) >>> 6) + 1) * 64;
-  const buf = new Uint8Array(padLen);
-  buf.set(data);
-  buf[origLen] = 0x80;
-  const dv = new DataView(buf.buffer);
-  const bitLenHi = Math.floor((origLen * 8) / 0x100000000) >>> 0;
-  const bitLenLo = (origLen * 8) >>> 0;
-  dv.setUint32(padLen - 8, bitLenHi, false);
-  dv.setUint32(padLen - 4, bitLenLo, false);
+  const fullEnd = origLen & ~63;
+  const rem = origLen - fullEnd;
+  const tailLen = rem < 56 ? 64 : 128;
+  const tail = new Uint8Array(tailLen);
+  if (rem > 0) tail.set(data.subarray(fullEnd));
+  tail[rem] = 0x80;
+  const tailDv = new DataView(tail.buffer);
+  tailDv.setUint32(tailLen - 8, Math.floor((origLen * 8) / 0x100000000) >>> 0, false);
+  tailDv.setUint32(tailLen - 4, (origLen * 8) >>> 0, false);
 
   let h0 = 0x6a09e667;
   let h1 = 0xbb67ae85;
@@ -238,56 +254,62 @@ export function computeSHA256(data: Uint8Array): string {
   let h5 = 0x9b05688c;
   let h6 = 0x1f83d9ab;
   let h7 = 0x5be0cd19;
-
   const W = new Uint32Array(64);
-  for (let offset = 0; offset < padLen; offset += 64) {
-    for (let i = 0; i < 16; i++) W[i] = dv.getUint32(offset + i * 4, false);
-    for (let i = 16; i < 64; i++) {
-      const s0 =
-        (((W[i - 15] >>> 7) | (W[i - 15] << 25)) ^
-          ((W[i - 15] >>> 18) | (W[i - 15] << 14)) ^
-          (W[i - 15] >>> 3)) >>>
-        0;
-      const s1 =
-        (((W[i - 2] >>> 17) | (W[i - 2] << 15)) ^
-          ((W[i - 2] >>> 19) | (W[i - 2] << 13)) ^
-          (W[i - 2] >>> 10)) >>>
-        0;
-      W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
-    }
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    let f = h5;
-    let g = h6;
-    let h = h7;
-    for (let i = 0; i < 64; i++) {
-      const S1 = (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) >>> 0;
-      const ch = ((e & f) ^ (~e & g)) >>> 0;
-      const temp1 = (h + S1 + ch + SHA256_K[i] + W[i]) >>> 0;
-      const S0 = (((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) >>> 0;
-      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
-      const temp2 = (S0 + maj) >>> 0;
+  const dataDv = fullEnd > 0 ? new DataView(data.buffer, data.byteOffset, data.byteLength) : null;
 
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
+  for (let pass = 0; pass < 2; pass++) {
+    const dv = pass === 0 ? dataDv : tailDv;
+    if (!dv) continue;
+    const limit = pass === 0 ? fullEnd : tailLen;
+    for (let offset = 0; offset < limit; offset += 64) {
+      for (let i = 0; i < 16; i++) W[i] = dv.getUint32(offset + i * 4, false);
+      for (let i = 16; i < 64; i++) {
+        const s0 =
+          (((W[i - 15] >>> 7) | (W[i - 15] << 25)) ^
+            ((W[i - 15] >>> 18) | (W[i - 15] << 14)) ^
+            (W[i - 15] >>> 3)) >>>
+          0;
+        const s1 =
+          (((W[i - 2] >>> 17) | (W[i - 2] << 15)) ^
+            ((W[i - 2] >>> 19) | (W[i - 2] << 13)) ^
+            (W[i - 2] >>> 10)) >>>
+          0;
+        W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
+      }
+      let a = h0;
+      let b = h1;
+      let c = h2;
+      let d = h3;
+      let e = h4;
+      let f = h5;
+      let g = h6;
+      let h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) >>> 0;
+        const ch = ((e & f) ^ (~e & g)) >>> 0;
+        const temp1 = (h + S1 + ch + SHA256_K[i] + W[i]) >>> 0;
+        const S0 = (((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) >>> 0;
+        const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+        const temp2 = (S0 + maj) >>> 0;
+
+        h = g;
+        g = f;
+        f = e;
+        e = (d + temp1) >>> 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (temp1 + temp2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0;
+      h1 = (h1 + b) >>> 0;
+      h2 = (h2 + c) >>> 0;
+      h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0;
+      h5 = (h5 + f) >>> 0;
+      h6 = (h6 + g) >>> 0;
+      h7 = (h7 + h) >>> 0;
     }
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
   }
 
   const out = new Uint8Array(32);
@@ -647,13 +669,19 @@ const PE_SUSPICIOUS_API_RULES: Array<{
     category: '防御规避与反调试',
     severity: 'high',
     patterns:
-      /^(IsDebuggerPresent|CheckRemoteDebuggerPresent|NtQueryInformationProcess|AmsiScanBuffer|EtwEventWrite|NtSetInformationThread|OutputDebugString[AW]?|VirtualProtect|LoadLibrary[AW]?|GetProcAddress)$/i,
+      /^(CheckRemoteDebuggerPresent|NtQueryInformationProcess|AmsiScanBuffer|EtwEventWrite|NtSetInformationThread|VirtualProtect)$/i,
   },
   {
     category: '持久化与服务控制',
     severity: 'high',
     patterns:
-      /^(CreateService[AW]?|ChangeServiceConfig[AW]?|StartService[AW]?|RegSetValueEx[AW]?|RegCreateKeyEx[AW]?|SchTasks)$/i,
+      /^(CreateService[AW]?|ChangeServiceConfig[AW]?|StartService[AW]?|SchTasks)$/i,
+  },
+  {
+    category: '反调试与注册表操作 (常规提示)',
+    severity: 'low',
+    patterns:
+      /^(IsDebuggerPresent|RegSetValueEx[AW]?|RegCreateKeyEx[AW]?)$/i,
   },
   {
     category: '网络外联与载荷下载',
@@ -822,14 +850,25 @@ function parsePE(bytes: Uint8Array, findings: ArtifactFinding[], fileName = 'sam
       });
     }
     if (ent >= 7.2 && rawSize >= 512) {
-      findings.push({
-        id: `pe_ent_${i}`,
-        severity: 'high',
-        category: '加壳/加密',
-        mitre: 'T1027.002',
-        title: `PE 节区 ${name} 信息熵高达 ${ent}（疑似加壳或内置加密载荷）`,
-        detail: `正常代码节区熵值一般在 5.5–6.6 之间，熵值 >= 7.2 高度提示经过 UPX/VMProtect 压缩加壳或包含加密 Shellcode/配置。`,
-      });
+      // .rsrc (icons/manifests/compressed resources) naturally has high entropy on benign signed PEs!
+      if (name.toLowerCase() === '.rsrc') {
+        findings.push({
+          id: `pe_ent_${i}`,
+          severity: 'low',
+          category: '资源节高熵提示',
+          title: `PE 资源节 .rsrc 信息熵较高 (${ent})`,
+          detail: '常规程序图标/清单压缩也可导致 .rsrc 高熵，若非未知签名样本一般属正常；若为未知样本需核查是否藏匿加密载荷。',
+        });
+      } else {
+        findings.push({
+          id: `pe_ent_${i}`,
+          severity: 'high',
+          category: '加壳/加密',
+          mitre: 'T1027.002',
+          title: `PE 节区 ${name} 信息熵高达 ${ent}（疑似加壳或内置加密载荷）`,
+          detail: `正常代码节区熵值一般在 5.5–6.6 之间，熵值 >= 7.2 高度提示经过 UPX/VMProtect 压缩加壳或包含加密 Shellcode/配置。`,
+        });
+      }
     }
   }
 
@@ -2391,6 +2430,14 @@ const TEXT_THREAT_RULES: Array<{
     re: /(schtasks\s+\/create|CurrentVersion\\Run|New-ScheduledTask|crontab|\/etc\/cron|LaunchAgents|LaunchDaemons|authorized_keys|ld\.so\.preload|systemctl\s+enable)/i,
   },
   {
+    id: 'SCR-06B',
+    severity: 'critical',
+    category: '公式 / DDE 命令注入',
+    mitre: 'T1559.002',
+    title: '检测到 CSV / 电子表格公式 DDE 命令执行注入特征',
+    re: /(?:^|[\s,"'=])(?:=|\+|@|-)\s*(?:cmd|powershell|mshta|msexcel|ddeauto)\s*\||ss:Formula=["'][^"']*(?:cmd|powershell|mshta)\s*\|/i,
+  },
+  {
     id: 'SCR-07',
     severity: 'high',
     category: 'Webshell / 动态求值',
@@ -2818,14 +2865,18 @@ export function analyzeBinaryOrFile(
 
   // Extract IOCs from ALL layers + document/email/binary strings combined!
   const iocs = extractIOCs(combinedCorpus);
-  if (iocs.publicIps.length > 0 || iocs.urls.length > 0) {
+  // Exclude benign PKI CRL/OCSP/AIA URLs & standard XML namespace URIs from the threat finding (still kept in iocs bucket)
+  const BENIGN_INFRA_URL_RE =
+    /^https?:\/\/(?:(?:crl|ocsp|cacerts|aia|ts-crl|www)\.)?(?:microsoft\.com|digicert\.com|sectigo\.com|comodoca\.com|usertrust\.com|verisign\.com|symcb\.com|globalsign\.com|apple\.com\/appleca|entrust\.net|thawte\.com|letsencrypt\.org|schemas\.openxmlformats\.org|schemas\.microsoft\.com|schemas\.xmlsoap\.org|www\.w3\.org|purl\.org|ns\.adobe\.com)\b/i;
+  const actionableUrls = iocs.urls.filter((u) => !BENIGN_INFRA_URL_RE.test(u));
+  if (iocs.publicIps.length > 0 || actionableUrls.length > 0) {
     findings.push({
       id: 'ioc_network',
       severity: iocs.publicIps.length > 0 ? 'high' : 'medium',
       category: '内嵌网络 IOC',
       mitre: 'T1071',
-      title: `提取到硬编码外联地址 (${iocs.publicIps.length} 个公网 IP · ${iocs.urls.length} 个 URL)`,
-      detail: [...iocs.urls.slice(0, 4), ...iocs.publicIps.slice(0, 6)].join(', '),
+      title: `提取到硬编码外联地址 (${iocs.publicIps.length} 个公网 IP · ${actionableUrls.length} 个 URL)`,
+      detail: [...actionableUrls.slice(0, 4), ...iocs.publicIps.slice(0, 6)].join(', '),
     });
   }
 

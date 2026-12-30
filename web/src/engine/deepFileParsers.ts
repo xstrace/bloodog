@@ -17,7 +17,7 @@
  * - Image Polyglot Detector (PNG IEND / JPEG FFD9 trailing payload extraction)
  * - X.509 PEM/DER Certificate inspection
  */
-import { unzipSync, unzlibSync } from 'fflate';
+import { Inflate, unzipSync, unzlibSync } from 'fflate';
 import { decodeRfc2047, parseRawEmailHeaders, type ParsedEmailHeaderTrace } from './textAnalyzer';
 import type { HostSeverity } from '../types/triage';
 
@@ -754,9 +754,44 @@ export function parseOoxmlOffice(
     });
   }
 
-  // 3. Excel Hidden / VeryHidden sheets & XLM 4.0 macros & DDE formulas
+  // 3. Word DDE / DDEAUTO Field Injection & Excel Hidden/VeryHidden sheets, XLM 4.0 & DDE links
   const hiddenSheets: OfficeAnalysis['hiddenSheets'] = [];
   const formulaThreats: string[] = [];
+
+  if (isWord) {
+    const wordXmls = names.filter((n) => /^word\/(?:document|header\d*|footer\d*)\.xml$/i.test(n));
+    for (const wn of wordXmls) {
+      const xml = decodeStr(wn);
+      // Extract <w:instrText> runs (concatenated to defeat split-tag DDEAUTO evasion) and <w:fldSimple w:instr="...">
+      const instrRuns = Array.from(xml.matchAll(/<w:instrText\b[^>]*>([\s\S]*?)<\/w:instrText>/gi)).map((m) => m[1]);
+      const fldSimple = Array.from(xml.matchAll(/<w:fldSimple\b[^>]*w:instr=["']([^"']+)["']/gi)).map((m) => m[1]);
+      const combinedInstr = [...instrRuns, ...fldSimple]
+        .join(' ')
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, '&');
+      const ddeMatches = [
+        ...instrRuns.filter((s) => /\bDDE(?:AUTO)?\b/i.test(s)),
+        ...fldSimple.filter((s) => /\bDDE(?:AUTO)?\b/i.test(s)),
+      ];
+      if (ddeMatches.length === 0 && /\bDDE(?:AUTO)?\b/i.test(combinedInstr)) {
+        ddeMatches.push(combinedInstr.slice(0, 180));
+      }
+      for (const dm of ddeMatches.slice(0, 6)) {
+        formulaThreats.push(`${wn}: ${dm.replace(/&quot;/g, '"').trim().slice(0, 160)}`);
+      }
+    }
+    if (formulaThreats.length > 0) {
+      findings.push({
+        id: 'word_dde_field',
+        severity: 'critical',
+        category: 'Word DDE 命令注入',
+        mitre: 'T1559.002',
+        title: `检测到 Word 文档内嵌 DDE / DDEAUTO 动态命令执行域 (${formulaThreats.length} 处)`,
+        detail: formulaThreats.slice(0, 3).join('；'),
+      });
+    }
+  }
+
   if (isExcel) {
     const wbXml = decodeStr('xl/workbook.xml');
     const sheetRe = /<sheet\b[^>]+>/gi;
@@ -783,7 +818,17 @@ export function parseOoxmlOffice(
         detail: hiddenSheets.map((s) => `${s.name} (${s.state})`).join(', '),
       });
     }
-    // Check formulas in worksheets
+    // Check formulas in worksheets AND <ddeLink> inside xl/externalLinks/*.xml!
+    for (const extXmlName of names.filter((n) => /^xl\/externalLinks\/.*\.xml$/i.test(n))) {
+      const xml = decodeStr(extXmlName);
+      const ddeRe = /<ddeLink\b[^>]*>/gi;
+      let dm: RegExpExecArray | null;
+      while ((dm = ddeRe.exec(xml)) !== null) {
+        const svc = dm[0].match(/ddeService=["']([^"']+)["']/i)?.[1] || '';
+        const topic = dm[0].match(/ddeTopic=["']([^"']+)["']/i)?.[1] || '';
+        formulaThreats.push(`${extXmlName}: ddeLink service="${svc}" topic="${topic}"`);
+      }
+    }
     for (const ws of names.filter((n) => /^xl\/(?:worksheets|macrosheets)\/.*\.xml$/i.test(n))) {
       const xml = decodeStr(ws);
       const matches = xml.match(/(?:=CMD\||=WEBSERVICE\(|=EXEC\(|=CALL\(|=REGISTER\(|DDEAUTO|powershell|mshta)[^<]{0,120}/gi);
@@ -873,7 +918,7 @@ export function parseLegacyOle2Office(
   else if (names.includes('Workbook') || names.includes('Book')) suite = 'Excel';
   else if (names.includes('PowerPoint Document')) suite = 'PowerPoint';
 
-  const hasMacros = names.some((n) => /^(Macros|VBA|_VBA_PROJECT_CUR|dir)$/i.test(n));
+  let hasMacros = names.some((n) => /^(Macros|VBA|_VBA_PROJECT_CUR|dir)$/i.test(n));
   const hasOle10 = names.some((n) => /Ole10Native|ObjectPool/i.test(n));
   const scan = scanVbaPayloadStrings(rawBytes);
 
@@ -886,6 +931,59 @@ export function parseLegacyOle2Office(
         ? '敏感宏 / 嵌入对象流'
         : undefined,
     }));
+
+  // PowerPoint binary (.ppt) stores VBA projects inside zlib-compressed ExOleObjStg (recType 0x1011) records!
+  if (suite === 'PowerPoint') {
+    const pptEntry = entries.find((e) => e.name === 'PowerPoint Document' && e.bytes);
+    if (pptEntry?.bytes) {
+      const ps = pptEntry.bytes;
+      const pdv = new DataView(ps.buffer, ps.byteOffset, ps.byteLength);
+      for (let i = 0; i < ps.length - 16; i++) {
+        if (ps[i] === 0x11 && ps[i + 1] === 0x10) {
+          const recLen = pdv.getUint32(i + 2, true);
+          if (recLen > 16 && i + 6 + recLen <= ps.length && ps[i + 10] === 0x78) {
+            try {
+              const zSlice = ps.subarray(i + 10, i + 6 + recLen);
+              const chunks: Uint8Array[] = [];
+              const inf = new Inflate((c) => chunks.push(c));
+              inf.push(zSlice.subarray(2), false);
+              const total = chunks.reduce((acc, c) => acc + c.length, 0);
+              if (total >= 512) {
+                const dec = new Uint8Array(total);
+                let pos = 0;
+                for (const c of chunks) {
+                  dec.set(c, pos);
+                  pos += c.length;
+                }
+                const innerEntries = parseOle2Cfbf(dec);
+                if (innerEntries.some((ie) => /^(VBA|_VBA_PROJECT|PROJECT|dir)$/i.test(ie.name))) {
+                  hasMacros = true;
+                  const innerScan = scanVbaPayloadStrings(dec);
+                  for (const ind of innerScan.indicators) {
+                    if (!scan.indicators.includes(ind)) scan.indicators.push(ind);
+                  }
+                  for (const sn of innerScan.snippets) {
+                    if (scan.snippets.length < 10) scan.snippets.push(sn);
+                  }
+                  for (const ie of innerEntries.filter((x) => x.type === 2)) {
+                    oleStreams.push({
+                      name: `ExOleObjStg(zlib) :: ${ie.name}`,
+                      size: ie.size,
+                      suspicious: /^(VBA|_VBA_PROJECT|PROJECT|Module\d*|dir)$/i.test(ie.name)
+                        ? 'PPT 压缩内嵌 VBA 宏流'
+                        : undefined,
+                    });
+                  }
+                }
+              }
+            } catch {
+              // ignore non-zlib 0x1011 match
+            }
+          }
+        }
+      }
+    }
+  }
 
   if (hasMacros) {
     findings.push({

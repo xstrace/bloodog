@@ -391,6 +391,59 @@ export function parseRawEmailHeaders(text: string): ParsedEmailHeaderTrace | und
   if (dmarc && dmarc === 'FAIL') {
     spoofingWarnings.push('DMARC 对齐校验失败：存在明确的域名仿冒风险');
   }
+  // Wild phishing check 1: Mixed-Script Homoglyph Spoofing (Cyrillic / Greek mixed with Latin in From/Subject)
+  const homoglyphCheck = `${from || ''} ${subject || ''}`;
+  if (/[A-Za-z]/.test(homoglyphCheck) && /[\u0400-\u04FF\u0370-\u03FF]/.test(homoglyphCheck)) {
+    spoofingWarnings.push('检测到发件人或主题混用西里尔/希腊同形异义字符 (Homoglyph Spoofing)，属于典型品牌钓鱼绕过手法');
+  }
+  // Wild phishing check 2: Malformed / TLD-less sender domain (e.g. user@promocoes701035750)
+  if (from && /@[A-Za-z0-9-]+(?:\s|>|$)/.test(from) && !fromDom) {
+    spoofingWarnings.push(`发件人邮箱域名格式异常或缺失顶级域 (TLD)：${from}`);
+  }
+  // Wild phishing check 3: High-value Financial/Crypto/Tech Brand Impersonation mismatch
+  if (from) {
+    const dispPart = from.replace(/<[^>]+>/g, '').trim();
+    // Normalize common Cyrillic/Greek lookalikes before brand match
+    const normDisp = dispPart
+      .replace(/[аА]/g, 'a')
+      .replace(/[еЕΕ]/g, 'e')
+      .replace(/[оОΟ]/g, 'o')
+      .replace(/[рРΡ]/g, 'p')
+      .replace(/[сС]/g, 'c')
+      .replace(/[тТΤ]/g, 't')
+      .replace(/[мМΜ]/g, 'm')
+      .replace(/[кКΚ]/g, 'k')
+      .toLowerCase();
+    const brands: Array<{ name: string; keywords: string[]; allowedDomains: string[] }> = [
+      { name: 'MetaMask', keywords: ['metamask'], allowedDomains: ['metamask.io', 'consensys.net'] },
+      { name: 'Ledger', keywords: ['ledger'], allowedDomains: ['ledger.com', 'ledger.fr'] },
+      { name: 'OKX', keywords: ['okx'], allowedDomains: ['okx.com', 'okex.com'] },
+      { name: 'Coinbase', keywords: ['coinbase'], allowedDomains: ['coinbase.com'] },
+      { name: 'Binance', keywords: ['binance'], allowedDomains: ['binance.com'] },
+      { name: 'PayPal', keywords: ['paypal'], allowedDomains: ['paypal.com', 'paypal.cn'] },
+      { name: 'Visa', keywords: ['visa'], allowedDomains: ['visa.com', 'visa.com.br'] },
+      { name: 'Bradesco', keywords: ['bradesco'], allowedDomains: ['bradesco.com.br', 'livelo.com.br'] },
+      { name: 'Microsoft', keywords: ['microsoft'], allowedDomains: ['microsoft.com', 'office.com', 'live.com'] },
+      { name: 'Apple', keywords: ['apple support', 'icloud', 'apple id'], allowedDomains: ['apple.com', 'icloud.com'] },
+      { name: 'DocuSign', keywords: ['docusign'], allowedDomains: ['docusign.com', 'docusign.net'] },
+    ];
+    for (const b of brands) {
+      if (b.keywords.some((kw) => normDisp.includes(kw))) {
+        const domainOk =
+          fromDom && b.allowedDomains.some((ad) => fromDom === ad || fromDom.endsWith('.' + ad));
+        if (!domainOk) {
+          spoofingWarnings.push(
+            `品牌仿冒风险：发件人显示名冒充「${b.name}」，但实际发件域为 ${fromDom || '无效域名'}`,
+          );
+          break;
+        }
+      }
+    }
+  }
+  // Wild phishing check 4: Completely unauthenticated email (SPF NONE/TEMPERROR + DKIM NONE)
+  if ((spf === 'NONE' || spf === 'TEMPERROR') && dkim === 'NONE' && spoofingWarnings.length === 0) {
+    spoofingWarnings.push(`发件域缺少有效身份认证（SPF=${spf} · DKIM=${dkim}），极易被攻击者伪造发件人`);
+  }
 
   // Chronological hops (Received headers are newest-first -> reverse to origin-first)
   const hops = [...receivedLines].reverse().map((raw, idx) => {
@@ -518,6 +571,14 @@ const DEEP_TEXT_RULES: Array<{
     mitre: 'T1505.003',
     title: '检测到 Webshell 一句话木马或动态代码求值特征',
     re: /(eval\s*\(\s*(?:base64_decode|gzinflate|\$_(?:POST|GET|REQUEST))|assert\s*\(\s*\$_|shell_exec\s*\(|passthru\s*\(|<%@\s*Page\s+Language|Runtime\.getRuntime)/i,
+  },
+  {
+    id: 'TXT-11B',
+    severity: 'critical',
+    category: '公式 / DDE 命令注入',
+    mitre: 'T1559.002',
+    title: '检测到 CSV / 电子表格公式 DDE 命令执行注入特征',
+    re: /(?:^|[\s,"'=])(?:=|\+|@|-)\s*(?:cmd|powershell|mshta|msexcel|ddeauto)\s*\||ss:Formula=["'][^"']*(?:cmd|powershell|mshta)\s*\|/i,
   },
   {
     id: 'TXT-12',
@@ -674,7 +735,10 @@ export function analyzeTextDeep(rawText: string, label = '文本/命令研判'):
   };
   const entropy = calcEntropy(bytes, 0, Math.min(bytes.length, 512 * 1024));
   const deobf = runExtendedDeobfuscation(safeRaw.slice(0, 512 * 1024));
-  const corpus = `${safeRaw.slice(0, 512 * 1024)}\n${deobf.finalText.slice(0, 512 * 1024)}`;
+  // Scan the ENTIRE safeRaw (up to 2 MB) + deobfuscated text so attacks at the end of large logs are NEVER missed!
+  const corpus = deobf.finalText && deobf.finalText !== safeRaw.slice(0, 512 * 1024)
+    ? `${safeRaw}\n${deobf.finalText}`
+    : safeRaw;
 
   const findings: TextFinding[] = [];
   if (deobf.layers.length > 0) {
