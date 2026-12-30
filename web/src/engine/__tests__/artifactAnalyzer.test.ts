@@ -56,7 +56,7 @@ describe('Windows PE / PE+ Binary Parser', () => {
     expect(res.binary?.platform).toBe('Windows');
     expect(res.binary?.formatLabel).toBe('PE32+ (64-bit)');
     expect(res.binary?.architecture).toBe('x64 (AMD64)');
-    expect(res.binary?.sections.map((s) => s.name)).toEqual(['.text', '.rdata', 'UPX1']);
+    expect(res.binary?.sections.map((s) => s.name)).toEqual(['.text', '.rdata', 'UPX1', '.rsrc']);
 
     const upxSec = res.binary?.sections.find((s) => s.name === 'UPX1');
     expect(upxSec?.permissions).toBe('RWX');

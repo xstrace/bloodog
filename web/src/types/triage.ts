@@ -2,18 +2,81 @@ export type HostOS = 'linux' | 'windows' | 'macos';
 
 export interface HostMetadata {
   tool: string;
+  collectorVersion?: string;
   collectedAt: string;
   os: HostOS;
   osVersion: string;
   kernel: string;
+  arch?: string;
   hostname: string;
+  fqdn?: string;
   domain: string;
   ips: string[];
   currentUser: string;
   isElevated: boolean;
   uptime: string;
+  bootTime?: string;
   timezone: string;
   warnings: string[];
+}
+
+export interface HostHardwareInfo {
+  arch: string;
+  cpuModel: string;
+  cpuCores: number;
+  memoryTotalMb: number;
+  memoryUsedMb?: number;
+  manufacturer?: string;
+  model?: string;
+  serialNumber?: string;
+  uuid?: string;
+  virtualization?: string;
+}
+
+export interface HostNetworkInterface {
+  name: string;
+  mac: string;
+  ipv4: string[];
+  ipv6: string[];
+  status: 'UP' | 'DOWN' | 'UNKNOWN';
+  mtu?: number;
+  type?: string;
+}
+
+export interface HostHostsEntry {
+  ip: string;
+  hostnames: string[];
+  suspicious?: boolean;
+}
+
+export interface HostArpNeighbor {
+  ip: string;
+  mac: string;
+  iface: string;
+  state?: string;
+}
+
+export interface HostNetworkConfig {
+  interfaces: HostNetworkInterface[];
+  defaultGateway?: string;
+  dnsServers: string[];
+  hostsEntries: HostHostsEntry[];
+  arpNeighbors: HostArpNeighbor[];
+}
+
+export interface HostDiskInfo {
+  device: string;
+  mountPoint: string;
+  fsType: string;
+  totalGb: number;
+  usedGb: number;
+  usedPercent: number;
+}
+
+export interface HostSecurityControl {
+  name: string;
+  status: 'enabled' | 'disabled' | 'warning' | 'unknown';
+  detail: string;
 }
 
 export interface TriageProcess {
@@ -116,6 +179,10 @@ export interface HostTriageSnapshot {
   schemaVersion: string;
   kind: 'host_triage';
   metadata: HostMetadata;
+  hardware?: HostHardwareInfo;
+  networkConfig?: HostNetworkConfig;
+  disks?: HostDiskInfo[];
+  securityControls?: HostSecurityControl[];
   processes: TriageProcess[];
   connections: TriageConnection[];
   persistence: TriagePersistence[];

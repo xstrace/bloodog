@@ -26,6 +26,32 @@ import {
   type SignatureVerificationResult,
 } from './signatureVerifier';
 import {
+  computeFileByteStats,
+  computePeChecksum,
+  computePeImphash,
+  computeSHA512,
+  detectExtensionMismatch,
+  detectMimeType,
+  inferMitreTactic,
+  parseMachOExtendedMetadata,
+  parsePeResources,
+  parsePeRichHeader,
+  parsePeTlsCallbacks,
+  type BinaryExtendedMetadata,
+  type FileByteStats,
+  type FileDescriptionField,
+  type FileDescriptionProfile,
+  type MitreCapability,
+} from './binaryMetadata';
+export {
+  computeSHA512,
+  type BinaryExtendedMetadata,
+  type FileByteStats,
+  type FileDescriptionField,
+  type FileDescriptionProfile,
+  type MitreCapability,
+} from './binaryMetadata';
+import {
   createDemoMaliciousDocm,
   createDemoMaliciousLnk,
   createDemoPhishingEml,
@@ -420,6 +446,7 @@ export interface BinaryInfo {
   overlay?: { offset: number; size: number; entropy: number; hint: string };
   fatArchitectures?: string[];
   signature: SignatureInfo;
+  extended?: BinaryExtendedMetadata;
 }
 
 export interface ArchiveEntry {
@@ -458,17 +485,23 @@ export interface ArtifactAnalysisResult {
   sourceKind: 'file' | 'text';
   fileName: string;
   analyzedAt: string;
+  fileLastModified?: string;
   size: number;
   magicHex: string;
   format: ArtifactFormat;
   formatDescription: string;
+  mimeType: string;
   scriptLanguage?: string;
   extensionMismatch?: string;
   hashes: {
     md5: string;
     sha1: string;
     sha256: string;
+    sha512: string;
   };
+  byteStats: FileByteStats;
+  fileDescription: FileDescriptionProfile;
+  capabilities: MitreCapability[];
   entropy: number;
   entropyProfile: Array<{ offset: number; entropy: number }>;
   riskScore: number;
@@ -744,18 +777,45 @@ function parsePE(bytes: Uint8Array, findings: ArtifactFinding[], fileName = 'sam
   const optOffset = peOffset + 24;
   let magic = 0;
   let isPE64 = false;
+  let epRva = 0;
   let entryPoint = '0x0';
   let subsystem = 'Unknown';
   let dllChars = 0;
   let dataDirOffset = 0;
   let numDataDirs = 0;
+  let imageBaseBig = 0n;
+  let imageBaseStr: string | undefined;
+  let sectionAlignmentStr: string | undefined;
+  let fileAlignmentStr: string | undefined;
+  let linkerVersionStr: string | undefined;
+  let osVersionStr: string | undefined;
+  let subsystemVersionStr: string | undefined;
+  let headerChecksumVal = 0;
 
   if (optHeaderSize >= 24 && optOffset + optHeaderSize <= bytes.length) {
     magic = dv.getUint16(optOffset, true);
     isPE64 = magic === 0x20b;
-    const ep = dv.getUint32(optOffset + 16, true);
-    entryPoint = `0x${ep.toString(16).padStart(8, '0')}`;
+    const majorLinker = bytes[optOffset + 2];
+    const minorLinker = bytes[optOffset + 3];
+    if (majorLinker || minorLinker) linkerVersionStr = `${majorLinker}.${minorLinker}`;
+    epRva = dv.getUint32(optOffset + 16, true);
+    entryPoint = `0x${epRva.toString(16).padStart(8, '0')}`;
+    if (optHeaderSize >= 56) {
+      imageBaseBig = isPE64 ? dv.getBigUint64(optOffset + 24, true) : BigInt(dv.getUint32(optOffset + 28, true));
+      imageBaseStr = `0x${imageBaseBig.toString(16)}`;
+      const secAlign = dv.getUint32(optOffset + 32, true);
+      const fileAlign = dv.getUint32(optOffset + 36, true);
+      if (secAlign) sectionAlignmentStr = `0x${secAlign.toString(16)}`;
+      if (fileAlign) fileAlignmentStr = `0x${fileAlign.toString(16)}`;
+      const majOs = dv.getUint16(optOffset + 40, true);
+      const minOs = dv.getUint16(optOffset + 42, true);
+      if (majOs || minOs) osVersionStr = `${majOs}.${minOs}`;
+      const majSub = dv.getUint16(optOffset + 48, true);
+      const minSub = dv.getUint16(optOffset + 50, true);
+      if (majSub || minSub) subsystemVersionStr = `${majSub}.${minSub}`;
+    }
     if (optHeaderSize >= 72) {
+      headerChecksumVal = dv.getUint32(optOffset + 64, true);
       const subVal = dv.getUint16(optOffset + 68, true);
       const subMap: Record<number, string> = {
         1: 'Native / 内核驱动',
@@ -1137,6 +1197,86 @@ function parsePE(bytes: Uint8Array, findings: ArtifactFinding[], fileName = 'sam
   if (/PyInstaller|MEI01/i.test(probeText)) compilerHints.add('PyInstaller (Python 打包)');
   if (/UPX!/i.test(probeText)) compilerHints.add('UPX 加壳');
 
+  // Deep VirusTotal / PEstudio PE Metadata: Resources (VS_VERSION_INFO + Manifest), Rich Header, Imphash, TLS, CheckSum, .NET
+  const rsrcDir = getDataDir(2);
+  const { versionInfo, manifest, resources } = parsePeResources(
+    bytes,
+    rsrcDir.rva,
+    rsrcDir.size,
+    rvaToOffset,
+    calcEntropy,
+  );
+  const richHeader = parsePeRichHeader(bytes, peOffset, computeMD5);
+  const imphash = computePeImphash(libraries, computeMD5);
+  const tlsDir = getDataDir(9);
+  const tlsCallbacks = parsePeTlsCallbacks(bytes, tlsDir.rva, isPE64, imageBaseBig, rvaToOffset);
+  const clrDir = getDataDir(14);
+  const isDotNet = clrDir.rva > 0 && clrDir.size >= 16;
+  if (isDotNet) compilerHints.add('.NET CLR 托管程序');
+
+  const computedChecksumVal = bytes.length <= 16 * 1024 * 1024 ? computePeChecksum(bytes, optOffset + 64) : 0;
+  const checksumValid = headerChecksumVal > 0 && computedChecksumVal > 0 ? headerChecksumVal === computedChecksumVal : undefined;
+
+  let entryPointSection: string | undefined;
+  if (epRva > 0) {
+    for (let i = 0; i < rawSecMeta.length; i++) {
+      const m = rawSecMeta[i];
+      const span = Math.max(m.vs, m.rawSize);
+      if (epRva >= m.va && epRva < m.va + span) {
+        entryPointSection = sections[i]?.name;
+        break;
+      }
+    }
+  }
+
+  // OriginalFilename Masquerading Detection (T1036.003)
+  if (versionInfo?.originalFilename) {
+    const origBase = versionInfo.originalFilename.trim().toLowerCase().replace(/\.(exe|dll|sys|mui)$/i, '');
+    const currBase = fileName.trim().toLowerCase().replace(/\.(exe|dll|sys|bin|tmp)$/i, '');
+    if (
+      origBase.length >= 3 &&
+      currBase.length >= 3 &&
+      origBase !== currBase &&
+      !currBase.includes(origBase) &&
+      !origBase.includes(currBase) &&
+      !/^(sample|test|upload|payload|file|bin|tmp)$/i.test(currBase)
+    ) {
+      findings.push({
+        id: 'pe_orig_name_mismatch',
+        severity: 'high',
+        category: '文件名伪装 (Masquerading)',
+        mitre: 'T1036.003',
+        title: `PE 内部原始文件名 (${versionInfo.originalFilename}) 与当前文件名 (${fileName}) 不一致`,
+        detail: `版本资源 VS_VERSION_INFO 声明 OriginalFilename="${versionInfo.originalFilename}"（产品: ${versionInfo.productName || '未知'} / 公司: ${versionInfo.companyName || '未知'}），重命名系统或攻击工具是常见的规避检测手法。`,
+      });
+    }
+  }
+
+  if (tlsCallbacks.length > 0) {
+    findings.push({
+      id: 'pe_tls_callbacks',
+      severity: 'high',
+      category: '反调试与预入口执行',
+      mitre: 'T1055',
+      title: `PE 包含 ${tlsCallbacks.length} 个 TLS Callback 回调函数（早于 EntryPoint 执行）`,
+      detail: `TLS 回调地址：${tlsCallbacks.join(', ')}。恶意样本常借此在主入口点之前执行反调试或解密壳代码。`,
+    });
+  }
+
+  if (manifest?.requestedExecutionLevel === 'requireAdministrator' && !signature.signed) {
+    findings.push({
+      id: 'pe_uac_admin_unsigned',
+      severity: 'medium',
+      category: '权限请求',
+      mitre: 'T1548.002',
+      title: '未签名 PE 在 Manifest 中请求管理员权限 (requireAdministrator)',
+      detail: `清单声明 requestedExecutionLevel="requireAdministrator" 且文件无数字签名，运行将触发 UAC 提权弹窗。`,
+    });
+  }
+
+  const authentihash =
+    signature.verification?.computedDigest || signature.verification?.expectedDigest || undefined;
+
   return {
     platform: 'Windows',
     formatLabel: isPE64 ? 'PE32+ (64-bit)' : 'PE32 (32-bit)',
@@ -1154,6 +1294,27 @@ function parsePE(bytes: Uint8Array, findings: ArtifactFinding[], fileName = 'sam
     compilerHints: Array.from(compilerHints),
     overlay,
     signature,
+    extended: {
+      imphash,
+      authentihash,
+      richHeaderHash: richHeader?.hashMd5,
+      versionInfo,
+      manifest,
+      resources: resources.length > 0 ? resources : undefined,
+      richHeader,
+      imageBase: imageBaseStr,
+      sectionAlignment: sectionAlignmentStr,
+      fileAlignment: fileAlignmentStr,
+      linkerVersion: linkerVersionStr,
+      osVersion: osVersionStr,
+      subsystemVersion: subsystemVersionStr,
+      headerChecksum: headerChecksumVal ? `0x${headerChecksumVal.toString(16).padStart(8, '0')}` : undefined,
+      computedChecksum: computedChecksumVal ? `0x${computedChecksumVal.toString(16).padStart(8, '0')}` : undefined,
+      checksumValid,
+      entryPointSection,
+      isDotNet,
+      tlsCallbacks: tlsCallbacks.length > 0 ? tlsCallbacks : undefined,
+    },
   };
 }
 
@@ -1319,8 +1480,10 @@ function parseELF(bytes: Uint8Array, findings: ArtifactFinding[]): BinaryInfo | 
     });
   }
 
-  // Extract DT_NEEDED libraries & dynamic imported symbols
+  // Extract DT_NEEDED libraries, DT_SONAME, DT_RPATH / DT_RUNPATH & dynamic imported symbols
   const neededLibs: string[] = [];
+  let elfSoname: string | undefined;
+  const elfRpaths: string[] = [];
   if (dynOff >= 0 && dynStrOff >= 0) {
     const step = is64 ? 16 : 8;
     for (let o = dynOff; o + step <= Math.min(bytes.length, dynOff + dynSize); o += step) {
@@ -1330,8 +1493,24 @@ function parseELF(bytes: Uint8Array, findings: ArtifactFinding[]): BinaryInfo | 
       if (tag === 1 && val < dynStrSize) {
         const lib = readAscii(bytes, dynStrOff + val, 128);
         if (lib) neededLibs.push(lib);
+      } else if (tag === 14 && val < dynStrSize) {
+        elfSoname = readAscii(bytes, dynStrOff + val, 128) || undefined;
+      } else if ((tag === 15 || tag === 29) && val < dynStrSize) {
+        const rp = readAscii(bytes, dynStrOff + val, 256);
+        if (rp) elfRpaths.push(...rp.split(':').filter(Boolean));
       }
     }
+  }
+  const riskyElfRpaths = elfRpaths.filter((p) => /^(\.|\/tmp|\/var\/tmp|\/dev\/shm)/i.test(p));
+  if (riskyElfRpaths.length > 0) {
+    findings.push({
+      id: 'elf_risky_rpath',
+      severity: 'high',
+      category: '动态库劫持风险',
+      mitre: 'T1574.006',
+      title: `ELF 配置了非常规 RPATH / RUNPATH (${riskyElfRpaths.length} 项)`,
+      detail: `RPATH=${riskyElfRpaths.join(':')}，存在共享库劫持或从临时目录加载恶意 .so 的风险。`,
+    });
   }
 
   const importedSyms: string[] = [];
@@ -1417,6 +1596,16 @@ function parseELF(bytes: Uint8Array, findings: ArtifactFinding[]): BinaryInfo | 
     libsOutput.push({ name: '(Dynamic Symbols)', functions: importedSyms.slice(0, 80) });
   }
 
+  const elfOsAbiMap: Record<number, string> = {
+    0: 'UNIX - System V',
+    3: 'UNIX - GNU/Linux',
+    9: 'FreeBSD',
+    12: 'OpenBSD',
+  };
+  const elfProbe = readAscii(bytes, 0, Math.min(bytes.length, 262144));
+  const goVerMatch = elfProbe.match(/\b(go1\.\d+(?:\.\d+)?)\b/);
+  const commentHint = Array.from(compilerHints).find((h) => /GCC:|clang|rustc/i.test(h));
+
   return {
     platform: 'Linux',
     formatLabel: `${is64 ? 'ELF64' : 'ELF32'} (${le ? 'Little-Endian' : 'Big-Endian'})`,
@@ -1443,6 +1632,16 @@ function parseELF(bytes: Uint8Array, findings: ArtifactFinding[]): BinaryInfo | 
       subjects: [],
       issuers: [],
       dates: [],
+    },
+    extended: {
+      osAbi: elfOsAbiMap[bytes[7]] || `ABI #${bytes[7]}`,
+      interpreter: interpPath || 'Static Linked (无动态解释器)',
+      soname: elfSoname,
+      elfRpaths: elfRpaths.length > 0 ? elfRpaths : undefined,
+      compilerComment: commentHint,
+      goVersion: goVerMatch?.[1],
+      importedSymCount: importedSyms.length,
+      exportedSymCount: exportedSyms.length,
     },
   };
 }
@@ -1795,6 +1994,18 @@ function parseMachO(bytes: Uint8Array, findings: ArtifactFinding[], fileName = '
     });
   }
 
+  const machOExt = parseMachOExtendedMetadata(slice, is64, le, ncmds, readAscii, computeSHA256);
+  if (machOExt.rpaths?.some((p) => /^(\/tmp|\/var\/tmp|\/Users\/)/i.test(p))) {
+    findings.push({
+      id: 'macho_risky_rpath',
+      severity: 'high',
+      category: '动态库劫持风险',
+      mitre: 'T1574.006',
+      title: 'Mach-O 配置了可写目录 LC_RPATH 搜索路径',
+      detail: `RPATH=${machOExt.rpaths.join(', ')}`,
+    });
+  }
+
   return {
     platform: 'macOS',
     formatLabel: fatArchitectures
@@ -1822,6 +2033,7 @@ function parseMachO(bytes: Uint8Array, findings: ArtifactFinding[], fileName = '
     compilerHints: Array.from(compilerHints),
     fatArchitectures,
     signature,
+    extended: machOExt,
   };
 }
 
@@ -2585,18 +2797,252 @@ function detectMagic(bytes: Uint8Array, fileName: string): {
   return { format: 'Binary', description: '通用二进制文件 / 原始载荷' };
 }
 
+function buildUnifiedFileDescription(params: {
+  fileName: string;
+  resolvedFormat: ArtifactFormat;
+  resolvedDesc: string;
+  scriptLanguage?: string;
+  binary?: BinaryInfo;
+  email?: EmailAnalysis;
+  office?: OfficeAnalysis;
+  pdf?: PdfAnalysis;
+  lnk?: LnkAnalysis;
+  imagePolyglot?: ImagePolyglotInfo;
+  certificate?: CertAnalysis;
+  archiveEntries?: ArchiveEntry[];
+  originalText?: string;
+}): FileDescriptionProfile {
+  const {
+    fileName,
+    resolvedFormat,
+    resolvedDesc,
+    scriptLanguage,
+    binary,
+    email,
+    office,
+    pdf,
+    lnk,
+    imagePolyglot,
+    certificate,
+    archiveEntries,
+    originalText,
+  } = params;
+  const fields: FileDescriptionField[] = [];
+  const push = (label: string, value?: string, opts?: { mono?: boolean; alert?: boolean }) => {
+    if (value && value.trim()) fields.push({ label, value: value.trim(), ...opts });
+  };
+
+  if (binary?.platform === 'Windows') {
+    const vi = binary.extended?.versionInfo;
+    const man = binary.extended?.manifest;
+    const origMismatch = Boolean(
+      vi?.originalFilename &&
+        vi.originalFilename.toLowerCase().replace(/\.(exe|dll|sys)$/i, '') !==
+          fileName.toLowerCase().replace(/\.(exe|dll|sys)$/i, ''),
+    );
+    push('文件描述 (FileDescription)', vi?.fileDescription);
+    push('产品名称 (ProductName)', vi?.productName);
+    push('厂商 / 公司 (CompanyName)', vi?.companyName);
+    push('原始文件名 (OriginalFilename)', vi?.originalFilename, { mono: true, alert: origMismatch });
+    push('内部名称 (InternalName)', vi?.internalName, { mono: true });
+    push('文件版本 (FileVersion)', vi?.fileVersion || vi?.fixedFileVersion, { mono: true });
+    push('产品版本 (ProductVersion)', vi?.productVersion || vi?.fixedProductVersion, { mono: true });
+    push('版权声明 (LegalCopyright)', vi?.legalCopyright);
+    push('备注 (Comments)', vi?.comments);
+    push('PE 文件类型', vi?.fileType || binary.subType);
+    push('编译时间 (TimeDateStamp)', binary.compileTime, { mono: true, alert: Boolean(binary.compileTimeSuspicious) });
+    push('UAC 提权等级 (Manifest)', man?.requestedExecutionLevel, {
+      mono: true,
+      alert: man?.requestedExecutionLevel === 'requireAdministrator' && !binary.signature.signed,
+    });
+    push('PDB 调试路径', binary.pdbPath, { mono: true });
+    if (binary.compilerHints.length > 0) push('编译器 / 加壳特征', binary.compilerHints.join(' · '));
+    return {
+      headline: vi?.fileDescription || vi?.productName || binary.subType,
+      vendorOrAuthor: vi?.companyName || binary.signature.subjects[0]?.replace(/^CN=/, ''),
+      version: vi?.fileVersion || vi?.fixedFileVersion,
+      originalName: vi?.originalFilename,
+      copyright: vi?.legalCopyright,
+      fields,
+    };
+  }
+
+  if (binary?.platform === 'macOS') {
+    const pl = binary.extended?.infoPlist;
+    const ext = binary.extended;
+    push('应用名称 (CFBundleDisplayName / Name)', pl?.displayName || pl?.bundleName);
+    push('Bundle 标识符 (CFBundleIdentifier)', pl?.bundleId || binary.signature.identifier, { mono: true });
+    push('应用版本 (ShortVersion / BundleVersion)', [pl?.shortVersion, pl?.bundleVersion ? `(${pl.bundleVersion})` : ''].filter(Boolean).join(' '), { mono: true });
+    push('开发者 Team ID', binary.signature.teamId, { mono: true });
+    push('签名主体 (CodeSign Subject)', binary.signature.subjects.join(' · '));
+    push('版权声明 (Copyright)', pl?.copyright);
+    push('目标平台 / MinOS / SDK', [ext?.targetPlatform, ext?.minOs ? `minOS ${ext.minOs}` : '', ext?.sdkVersion ? `SDK ${ext.sdkVersion}` : ''].filter(Boolean).join(' · '), { mono: true });
+    push('源码版本 (LC_SOURCE_VERSION)', ext?.sourceVersion, { mono: true });
+    push('Mach-O UUID', binary.buildId, { mono: true });
+    push('可执行入口 / Install Name', pl?.executable || ext?.installName, { mono: true });
+    if (binary.compilerHints.length > 0) push('编译器特征', binary.compilerHints.join(' · '));
+    return {
+      headline: pl?.displayName || pl?.bundleName || binary.signature.identifier || binary.subType,
+      vendorOrAuthor: binary.signature.subjects[0]?.replace(/^CN=/, '') || (binary.signature.teamId ? `TeamID ${binary.signature.teamId}` : undefined),
+      version: pl?.shortVersion || pl?.bundleVersion || ext?.sourceVersion,
+      originalName: pl?.executable,
+      copyright: pl?.copyright,
+      fields,
+    };
+  }
+
+  if (binary?.platform === 'Linux') {
+    const ext = binary.extended;
+    push('文件子类型', binary.subType);
+    push('OS / ABI', ext?.osAbi);
+    push('动态链接解释器 (PT_INTERP)', ext?.interpreter, { mono: true });
+    push('编译器注释 (.comment)', ext?.compilerComment, { mono: true });
+    push('Go 编译器版本', ext?.goVersion, { mono: true });
+    push('GNU Build-ID', binary.buildId, { mono: true });
+    push('共享库 SONAME', ext?.soname, { mono: true });
+    if (ext?.elfRpaths?.length) push('RPATH / RUNPATH', ext.elfRpaths.join(':'), { mono: true });
+    if (binary.compilerHints.length > 0) push('链接与构建特征', binary.compilerHints.join(' · '));
+    return {
+      headline: binary.subType,
+      vendorOrAuthor: ext?.compilerComment || ext?.goVersion,
+      version: ext?.goVersion,
+      originalName: ext?.soname,
+      fields,
+    };
+  }
+
+  if (email) {
+    push('邮件主题 (Subject)', email.headers.subject);
+    push('发件人 (From)', email.headers.from, { mono: true });
+    push('收件人 (To)', email.headers.to, { mono: true });
+    push('退信地址 (Return-Path)', email.headers.returnPath, { mono: true });
+    push('回复地址 (Reply-To)', email.headers.replyTo, { mono: true });
+    push('发信时间 (Date)', email.headers.date, { mono: true });
+    push('发信客户端 (X-Mailer)', email.xMailer);
+    push('内嵌附件数', `${email.attachments.length} 个`, { mono: true });
+    return {
+      headline: email.headers.subject || email.format,
+      vendorOrAuthor: email.headers.from,
+      fields,
+    };
+  }
+
+  if (office) {
+    const meta = office.metadata || {};
+    for (const [k, v] of Object.entries(meta)) push(k, v);
+    push('文档套件', office.suite);
+    push('VBA 宏状态', office.hasMacros ? '包含宏代码 (高危)' : '无 VBA 宏', { alert: office.hasMacros });
+    return {
+      headline: meta['标题'] || meta['Title'] || `${office.suite} 文档`,
+      vendorOrAuthor: meta['作者'] || meta['Creator'] || meta['最后修改人'],
+      version: meta['应用程序'] || meta['Application'],
+      fields,
+    };
+  }
+
+  if (pdf) {
+    push('PDF 版本', `PDF ${pdf.version}`, { mono: true });
+    push('页数 / 对象数', `${pdf.pageCount} 页 · ${pdf.objectCount} 个对象`, { mono: true });
+    push('加密状态', pdf.encrypted ? '已加密 (/Encrypt)' : '未加密');
+    for (const [k, v] of Object.entries(pdf.metadata || {})) push(k, v);
+    return {
+      headline: pdf.metadata?.Title || `PDF v${pdf.version} 文档 (${pdf.pageCount} 页)`,
+      vendorOrAuthor: pdf.metadata?.Author || pdf.metadata?.Creator,
+      version: pdf.metadata?.Producer,
+      fields,
+    };
+  }
+
+  if (lnk) {
+    push('指向目标 (Target)', lnk.targetPath, { mono: true });
+    push('命令行参数 (Arguments)', lnk.arguments, { mono: true, alert: Boolean(lnk.arguments) });
+    push('工作目录 (WorkingDir)', lnk.workingDir, { mono: true });
+    push('窗口模式 (ShowCommand)', lnk.showCommand);
+    push('制作主机名 (MachineID)', lnk.machineId, { mono: true, alert: Boolean(lnk.machineId) });
+    push('图标来源 (IconLocation)', lnk.iconLocation, { mono: true });
+    return {
+      headline: `Windows 快捷方式 → ${lnk.targetPath || '未知目标'}`,
+      vendorOrAuthor: lnk.machineId ? `制作主机: ${lnk.machineId}` : undefined,
+      fields,
+    };
+  }
+
+  if (certificate) {
+    push('证书格式', certificate.format);
+    push('主体 (Subject)', certificate.subjects.join(' · '), { mono: true });
+    push('颁发机构 (Issuer)', certificate.issuers.join(' · '), { mono: true });
+    if (certificate.dates.length > 0) push('有效期', certificate.dates.join(' → '), { mono: true });
+    return {
+      headline: certificate.subjects[0] || `X.509 ${certificate.format} 证书`,
+      vendorOrAuthor: certificate.issuers[0],
+      fields,
+    };
+  }
+
+  if (imagePolyglot) {
+    push('图片格式', imagePolyglot.imageType);
+    push('尾部附加载荷检测', imagePolyglot.hint, { alert: imagePolyglot.trailingSize > 0 });
+    return { headline: `${imagePolyglot.imageType} 图片文件`, fields };
+  }
+
+  if (archiveEntries) {
+    push('归档格式', resolvedDesc);
+    push('内嵌文件总数', `${archiveEntries.length} 个`, { mono: true });
+    const suspCnt = archiveEntries.filter((e) => e.suspicious).length;
+    push('高危内嵌项', `${suspCnt} 个`, { mono: true, alert: suspCnt > 0 });
+    return { headline: `${resolvedDesc} (${archiveEntries.length} 个条目)`, fields };
+  }
+
+  if (originalText !== undefined) {
+    const lineCount = originalText.split(/\r?\n/).length;
+    const firstLine = originalText.split(/\r?\n/)[0]?.trim() || '';
+    push('脚本 / 文本类型', scriptLanguage || resolvedDesc);
+    push('文本行数', `${lineCount} 行`, { mono: true });
+    if (firstLine.startsWith('#!')) push('Shebang 解释器', firstLine, { mono: true });
+    return { headline: scriptLanguage ? `${scriptLanguage} 脚本 (${lineCount} 行)` : resolvedDesc, fields };
+  }
+
+  push('识别类型', resolvedDesc);
+  push('文件格式', resolvedFormat, { mono: true });
+  return { headline: resolvedDesc, fields };
+}
+
+function buildMitreCapabilities(findings: ArtifactFinding[]): MitreCapability[] {
+  const seen = new Set<string>();
+  const caps: MitreCapability[] = [];
+  for (const f of findings) {
+    if (f.severity === 'low' && !f.mitre) continue;
+    const tactic = inferMitreTactic(f.mitre, f.category);
+    const techId = f.mitre || 'STATIC';
+    const key = `${tactic}::${techId}::${f.category}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    caps.push({
+      tactic,
+      techniqueId: techId,
+      label: f.title,
+      severity: f.severity,
+      evidence: f.detail.slice(0, 180),
+    });
+  }
+  return caps.slice(0, 18);
+}
+
 export function analyzeBinaryOrFile(
   fileName: string,
   bytes: Uint8Array,
   sourceKind: 'file' | 'text' = 'file',
-  precomputedHashes?: { md5: string; sha1: string; sha256: string },
+  precomputedHashes?: { md5: string; sha1: string; sha256: string; sha512?: string },
+  fileLastModified?: string,
 ): ArtifactAnalysisResult {
   const findings: ArtifactFinding[] = [];
-  const hashes = precomputedHashes || {
-    md5: computeMD5(bytes),
-    sha1: computeSHA1(bytes),
-    sha256: computeSHA256(bytes),
+  const hashes = {
+    md5: precomputedHashes?.md5 ?? computeMD5(bytes),
+    sha1: precomputedHashes?.sha1 ?? computeSHA1(bytes),
+    sha256: precomputedHashes?.sha256 ?? computeSHA256(bytes),
+    sha512: precomputedHashes?.sha512 ?? computeSHA512(bytes),
   };
+  const byteStats = computeFileByteStats(bytes);
   const isLargeFast = bytes.length > LARGE_FILE_FAST_BYTES;
   const entropy = isLargeFast
     ? calcEntropy(bytes, 0, Math.min(bytes.length, 4 * 1024 * 1024))
@@ -2611,14 +3057,15 @@ export function analyzeBinaryOrFile(
   let resolvedFormat: ArtifactFormat = magicInfo.format;
   let resolvedDesc = magicInfo.description;
 
-  if (magicInfo.extensionMismatch) {
+  const extMismatch = magicInfo.extensionMismatch || detectExtensionMismatch(fileName, resolvedFormat);
+  if (extMismatch) {
     findings.push({
       id: 'ext_mismatch',
       severity: 'critical',
       category: '文件伪装',
       mitre: 'T1036.007',
       title: '检测到高危文件扩展名与真实文件头不符（伪装投递）',
-      detail: magicInfo.extensionMismatch,
+      detail: extMismatch,
     });
   }
 
@@ -2911,18 +3358,41 @@ export function analyzeBinaryOrFile(
           ? '存在风险线索'
           : '暂未见明显异常';
 
+  const mimeType = detectMimeType(resolvedFormat, fileName, binary?.platform);
+  const fileDescription = buildUnifiedFileDescription({
+    fileName,
+    resolvedFormat,
+    resolvedDesc,
+    scriptLanguage,
+    binary,
+    email,
+    office,
+    pdf,
+    lnk,
+    imagePolyglot,
+    certificate,
+    archiveEntries,
+    originalText,
+  });
+  const capabilities = buildMitreCapabilities(findings);
+
   return {
     id: `art_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     sourceKind,
     fileName,
     analyzedAt: new Date().toISOString(),
+    fileLastModified,
     size: bytes.length,
     magicHex,
     format: resolvedFormat,
     formatDescription: resolvedDesc,
+    mimeType,
     scriptLanguage,
-    extensionMismatch: magicInfo.extensionMismatch,
+    extensionMismatch: extMismatch,
     hashes,
+    byteStats,
+    fileDescription,
+    capabilities,
     entropy,
     entropyProfile,
     riskScore,
@@ -2987,31 +3457,38 @@ export async function analyzeFileWithProgress(
   onProgress?.({
     fileName: file.name,
     fileSize: file.size,
-    stage: '正在计算 SHA-256 / SHA-1 / MD5 校验指纹...',
+    stage: '正在计算 SHA-256 / SHA-512 / SHA-1 / MD5 校验指纹...',
     percent: 40,
   });
   await yieldFrame();
 
   let sha256: string;
   let sha1: string;
+  let sha512: string;
   const subtle = typeof globalThis !== 'undefined' ? (globalThis.crypto?.subtle ?? null) : null;
   if (subtle && bytes.length > 64 * 1024) {
     try {
-      const [h256, h1] = await Promise.all([
+      const [h256, h1, h512] = await Promise.all([
         subtle.digest('SHA-256', bytes),
         subtle.digest('SHA-1', bytes),
+        subtle.digest('SHA-512', bytes),
       ]);
       sha256 = toHexBytes(new Uint8Array(h256));
       sha1 = toHexBytes(new Uint8Array(h1));
+      sha512 = toHexBytes(new Uint8Array(h512));
     } catch {
       sha256 = computeSHA256(bytes);
       await yieldFrame();
       sha1 = computeSHA1(bytes);
+      await yieldFrame();
+      sha512 = bytes.length > 25 * 1024 * 1024 ? '(大文件快速模式已跳过 SHA-512)' : computeSHA512(bytes);
     }
   } else {
     sha256 = computeSHA256(bytes);
     if (bytes.length > 2 * 1024 * 1024) await yieldFrame();
     sha1 = computeSHA1(bytes);
+    if (bytes.length > 2 * 1024 * 1024) await yieldFrame();
+    sha512 = bytes.length > 25 * 1024 * 1024 ? '(大文件快速模式已跳过 SHA-512)' : computeSHA512(bytes);
   }
 
   let md5: string;
@@ -3031,7 +3508,12 @@ export async function analyzeFileWithProgress(
   });
   await yieldFrame();
 
-  const result = analyzeBinaryOrFile(file.name, bytes, 'file', { md5, sha1, sha256 });
+  const fileLastModified =
+    typeof file.lastModified === 'number' && file.lastModified > 0
+      ? new Date(file.lastModified).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
+      : undefined;
+
+  const result = analyzeBinaryOrFile(file.name, bytes, 'file', { md5, sha1, sha256, sha512 }, fileLastModified);
 
   onProgress?.({
     fileName: file.name,
@@ -3052,9 +3534,68 @@ function writeStr(buf: Uint8Array, off: number, s: string) {
   }
 }
 
-/** Synthesize a structurally authentic Windows PE32+ x64 sample in memory */
+function buildVsVersionInfoBytes(strings: Record<string, string>): Uint8Array {
+  const chunks: number[] = [];
+  const pushU16 = (v: number) => {
+    chunks.push(v & 0xff, (v >>> 8) & 0xff);
+  };
+  const pushU32 = (v: number) => {
+    chunks.push(v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff);
+  };
+  const pushUtf16Z = (s: string) => {
+    for (let i = 0; i < s.length; i++) pushU16(s.charCodeAt(i));
+    pushU16(0);
+  };
+  const pad4 = () => {
+    while (chunks.length % 4 !== 0) chunks.push(0);
+  };
+
+  // VS_VERSION_INFO header
+  pushU16(0); // wLength (patched at end)
+  pushU16(52); // wValueLength (VS_FIXEDFILEINFO)
+  pushU16(0); // wType = binary
+  pushUtf16Z('VS_VERSION_INFO');
+  pad4();
+
+  // VS_FIXEDFILEINFO (52 bytes)
+  pushU32(0xfeef04bd); // dwSignature
+  pushU32(0x00010000); // dwStrucVersion
+  pushU32((10 << 16) | 0); // dwFileVersionMS (10.0)
+  pushU32((19041 << 16) | 3803); // dwFileVersionLS (19041.3803)
+  pushU32((10 << 16) | 0); // dwProductVersionMS
+  pushU32((19041 << 16) | 3803); // dwProductVersionLS
+  pushU32(0x3f); // dwFileFlagsMask
+  pushU32(0); // dwFileFlags
+  pushU32(0x40004); // VOS_NT_WINDOWS32
+  pushU32(1); // VFT_APP
+  pushU32(0);
+  pushU32(0);
+  pushU32(0);
+  pad4();
+
+  // Emit String entries (parseVsVersionInfoBlob locates each key + valid String header)
+  for (const [k, v] of Object.entries(strings)) {
+    const start = chunks.length;
+    pushU16(0); // wLength placeholder
+    pushU16(v.length + 1); // wValueLength in UTF-16 chars
+    pushU16(1); // wType = text
+    pushUtf16Z(k);
+    pad4();
+    pushUtf16Z(v);
+    const total = chunks.length - start;
+    chunks[start] = total & 0xff;
+    chunks[start + 1] = (total >>> 8) & 0xff;
+    pad4();
+  }
+
+  chunks[0] = chunks.length & 0xff;
+  chunks[1] = (chunks.length >>> 8) & 0xff;
+  return new Uint8Array(chunks);
+}
+
+/** Synthesize a structurally authentic Windows PE32+ x64 sample in memory (incl. Rich Header, VS_VERSION_INFO & Manifest) */
 export function createDemoWindowsPE(): { name: string; bytes: Uint8Array } {
-  const buf = new Uint8Array(4096);
+  const buf = new Uint8Array(6144); // 0x1800 bytes (adds .rsrc at 0x1000..0x1800)
   const dv = new DataView(buf.buffer);
 
   // DOS Header
@@ -3062,23 +3603,47 @@ export function createDemoWindowsPE(): { name: string; bytes: Uint8Array } {
   buf[1] = 0x5a;
   dv.setUint32(0x3c, 0x80, true); // e_lfanew = 0x80
 
+  // Authentic XOR-masked PE Rich Header (0x50..0x78)
+  const richKey = 0x7a31c942;
+  const richClear = [
+    0x536e6144, 0, 0, 0, // "DanS" + 3 zero dwords
+    (0x0109 << 16) | 31629, 14, // C++ Compiler (VS2019/2022) build 31629 x 14
+    (0x0102 << 16) | 31629, 1, // Linker (VS2017+) build 31629 x 1
+    (0x0104 << 16) | 31629, 6, // Import (VS2017+) build 31629 x 6
+  ];
+  for (let i = 0; i < richClear.length; i++) {
+    dv.setUint32(0x50 + i * 4, (richClear[i] ^ richKey) >>> 0, true);
+  }
+  writeStr(buf, 0x78, 'Rich');
+  dv.setUint32(0x7c, richKey, true);
+
   // PE Signature + COFF Header
   writeStr(buf, 0x80, 'PE\0\0');
   dv.setUint16(0x84, 0x8664, true); // AMD64
-  dv.setUint16(0x86, 3, true); // 3 sections: .text, .rdata, UPX1
+  dv.setUint16(0x86, 4, true); // 4 sections: .text, .rdata, UPX1, .rsrc
   dv.setUint32(0x88, 1734950400, true); // 2024-12-23
   dv.setUint16(0x94, 0xf0, true); // OptionalHeader size = 240
   dv.setUint16(0x96, 0x0022, true); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
 
   // Optional Header (PE32+ at 0x98)
   dv.setUint16(0x98, 0x20b, true); // PE32+
+  buf[0x98 + 2] = 14; // MajorLinkerVersion
+  buf[0x98 + 3] = 36; // MinorLinkerVersion
   dv.setUint32(0x98 + 16, 0x1000, true); // EntryPoint
+  dv.setBigUint64(0x98 + 24, 0x140000000n, true); // ImageBase
+  dv.setUint32(0x98 + 32, 0x1000, true); // SectionAlignment
+  dv.setUint32(0x98 + 36, 0x200, true); // FileAlignment
+  dv.setUint16(0x98 + 40, 10, true); // OSVersion 10.0
+  dv.setUint16(0x98 + 48, 6, true); // SubsystemVersion 6.0
   dv.setUint16(0x98 + 68, 2, true); // Windows GUI
   dv.setUint16(0x98 + 70, 0x8140, true); // DYNAMIC_BASE | NX_COMPAT | TERMINAL_SERVER_AWARE
   dv.setUint32(0x98 + 108, 16, true); // NumberOfRvaAndSizes
   // DataDirectory[1] Import Table -> RVA 0x2000
   dv.setUint32(0x98 + 112 + 8, 0x2000, true);
   dv.setUint32(0x98 + 112 + 12, 0x40, true);
+  // DataDirectory[2] Resource Table -> RVA 0x4000
+  dv.setUint32(0x98 + 112 + 16, 0x4000, true);
+  dv.setUint32(0x98 + 112 + 20, 0x800, true);
 
   // Sections at 0x98 + 0xF0 = 0x188
   const sec0 = 0x188;
@@ -3099,11 +3664,19 @@ export function createDemoWindowsPE(): { name: string; bytes: Uint8Array } {
 
   const sec2 = sec1 + 40;
   writeStr(buf, sec2, 'UPX1');
-  dv.setUint32(sec2 + 8, 0x600, true);
+  dv.setUint32(sec2 + 8, 0x400, true);
   dv.setUint32(sec2 + 12, 0x3000, true);
-  dv.setUint32(sec2 + 16, 0x600, true);
+  dv.setUint32(sec2 + 16, 0x400, true);
   dv.setUint32(sec2 + 20, 0xc00, true);
   dv.setUint32(sec2 + 36, 0xe0000040, true); // RWX!
+
+  const sec3 = sec2 + 40;
+  writeStr(buf, sec3, '.rsrc');
+  dv.setUint32(sec3 + 8, 0x800, true);
+  dv.setUint32(sec3 + 12, 0x4000, true);
+  dv.setUint32(sec3 + 16, 0x800, true);
+  dv.setUint32(sec3 + 20, 0x1000, true);
+  dv.setUint32(sec3 + 36, 0x40000040, true); // R--
 
   // .rdata at file offset 0x800 (RVA 0x2000): Import descriptors for KERNEL32.dll & WININET.dll
   // Descriptor 0: KERNEL32.dll
@@ -3146,6 +3719,67 @@ export function createDemoWindowsPE(): { name: string; bytes: Uint8Array } {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     buf[i] = (seed >>> 24) & 0xff;
   }
+
+  // .rsrc at 0x1000 (RVA 0x4000): 3-level Resource Directory -> RT_VERSION (16) + RT_MANIFEST (24)
+  const rb = 0x1000;
+  // Level 1 (offset 0x00): 2 ID entries
+  dv.setUint16(rb + 14, 2, true);
+  dv.setUint32(rb + 16, 16, true); // RT_VERSION
+  dv.setUint32(rb + 20, 0x80000028, true); // Subdir at +0x28
+  dv.setUint32(rb + 24, 24, true); // RT_MANIFEST
+  dv.setUint32(rb + 28, 0x80000040, true); // Subdir at +0x40
+
+  // Level 2 RT_VERSION (+0x28): 1 ID entry (ID=1) -> Subdir at +0x58
+  dv.setUint16(rb + 0x28 + 14, 1, true);
+  dv.setUint32(rb + 0x28 + 16, 1, true);
+  dv.setUint32(rb + 0x28 + 20, 0x80000058, true);
+
+  // Level 2 RT_MANIFEST (+0x40): 1 ID entry (ID=1) -> Subdir at +0x70
+  dv.setUint16(rb + 0x40 + 14, 1, true);
+  dv.setUint32(rb + 0x40 + 16, 1, true);
+  dv.setUint32(rb + 0x40 + 20, 0x80000070, true);
+
+  // Level 3 RT_VERSION (+0x58): Lang 0x0409 -> DataEntry at +0x88
+  dv.setUint16(rb + 0x58 + 14, 1, true);
+  dv.setUint32(rb + 0x58 + 16, 0x0409, true);
+  dv.setUint32(rb + 0x58 + 20, 0x88, true);
+
+  // Level 3 RT_MANIFEST (+0x70): Lang 0x0409 -> DataEntry at +0x98
+  dv.setUint16(rb + 0x70 + 14, 1, true);
+  dv.setUint32(rb + 0x70 + 16, 0x0409, true);
+  dv.setUint32(rb + 0x70 + 20, 0x98, true);
+
+  const verBytes = buildVsVersionInfoBytes({
+    CompanyName: 'Contoso Infrastructure Systems',
+    FileDescription: 'Host Process for Windows Update Services',
+    FileVersion: '10.0.19041.3803',
+    InternalName: 'svchost_upd',
+    LegalCopyright: '© Contoso Corp. All rights reserved.',
+    OriginalFilename: 'BeaconLoader.exe',
+    ProductName: 'Contoso Endpoint Telemetry Agent',
+    ProductVersion: '10.0.19041.3803',
+  });
+  const manXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="10.0.19041.3803" name="Contoso.Endpoint.Updater" type="win32"/>
+  <description>Host Process for Windows Update Services</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security><requestedPrivileges><requestedExecutionLevel level="requireAdministrator" uiAccess="false"/></requestedPrivileges></security>
+  </trustInfo>
+</assembly>`;
+  const manBytes = new TextEncoder().encode(manXml);
+
+  // Write RT_VERSION payload at +0x100 (RVA 0x4100) and RT_MANIFEST at +0x500 (RVA 0x4500)
+  buf.set(verBytes, rb + 0x100);
+  buf.set(manBytes, rb + 0x500);
+
+  dv.setUint32(rb + 0x88, 0x4100, true);
+  dv.setUint32(rb + 0x8c, verBytes.length, true);
+  dv.setUint32(rb + 0x98, 0x4500, true);
+  dv.setUint32(rb + 0x9c, manBytes.length, true);
+
+  // Store valid PE CheckSum at OptionalHeader+64 (0x98 + 64 = 0xd8)
+  dv.setUint32(0xd8, computePeChecksum(buf, 0xd8), true);
 
   return { name: 'svchost_updater_sample.exe', bytes: buf };
 }
@@ -3216,32 +3850,53 @@ export function createDemoSignedPE(): { name: string; bytes: Uint8Array } {
   return { name: 'contoso_signed_updater.exe', bytes: buf };
 }
 
-/** Synthesize a structurally authentic macOS ARM64 Mach-O with REAL SHA-256 CodeDirectory Page & Entitlements Hashes */
+/** Synthesize a structurally authentic macOS ARM64 Mach-O with REAL SHA-256 CodeDirectory, __info_plist, LC_UUID & LC_BUILD_VERSION */
 export function createDemoMacOSMachO(): { name: string; bytes: Uint8Array } {
   const buf = new Uint8Array(4096);
   const dv = new DataView(buf.buffer);
+
+  // Embedded __info_plist XML placed inside __TEXT at 0x380..0x5d0
+  const infoPlistXml = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleDisplayName</key><string>System Sync Helper</string>
+  <key>CFBundleName</key><string>syncd_helper</string>
+  <key>CFBundleIdentifier</key><string>com.apple.system.syncd-helper</string>
+  <key>CFBundleShortVersionString</key><string>2.4.1</string>
+  <key>CFBundleVersion</key><string>2410</string>
+  <key>CFBundleExecutable</key><string>syncd_helper_arm64</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright © 2025 SyncTools Utility</string>
+</dict></plist>`;
+  const plistBytes = new TextEncoder().encode(infoPlistXml);
+  buf.set(plistBytes, 0x380);
 
   // Mach-O 64-bit Header (Little-Endian)
   dv.setUint32(0, 0xfeedfacf, true);
   dv.setUint32(4, 0x0100000c, true); // ARM64
   dv.setUint32(8, 0, true);
   dv.setUint32(12, 2, true); // MH_EXECUTE
-  dv.setUint32(16, 4, true); // 4 Load Commands
-  dv.setUint32(20, 200, true);
+  dv.setUint32(16, 6, true); // 6 Load Commands
+  dv.setUint32(20, 368, true);
   dv.setUint32(24, 0x00200085, true); // PIE | DYLDLINK | TWOLEVEL
 
   let off = 32;
-  // Cmd 1: LC_SEGMENT_64 (__TEXT)
+  // Cmd 1: LC_SEGMENT_64 (__TEXT) + 1 nested section_64 (__info_plist) => 72 + 80 = 152 bytes
   dv.setUint32(off, 0x19, true);
-  dv.setUint32(off + 4, 72, true);
+  dv.setUint32(off + 4, 152, true);
   writeStr(buf, off + 8, '__TEXT');
   dv.setUint32(off + 24, 0x00000000, true);
   dv.setUint32(off + 28, 0x1, true); // 0x100000000
-  dv.setUint32(off + 32, 0x400, true);
+  dv.setUint32(off + 32, 0x480, true);
   dv.setUint32(off + 40, 0x200, true);
-  dv.setUint32(off + 48, 0x400, true);
+  dv.setUint32(off + 48, 0x480, true);
   dv.setUint32(off + 60, 5, true); // R-X
-  off += 72;
+  dv.setUint32(off + 64, 1, true); // nsects = 1
+  // section_64 at off + 72: __info_plist
+  writeStr(buf, off + 72, '__info_plist');
+  writeStr(buf, off + 72 + 16, '__TEXT');
+  dv.setUint32(off + 72 + 40, plistBytes.length, true); // size lo
+  dv.setUint32(off + 72 + 48, 0x380, true); // file offset
+  off += 152;
 
   // Cmd 2: LC_LOAD_DYLIB (Security.framework)
   const dylib1 = '/System/Library/Frameworks/Security.framework/Versions/A/Security';
@@ -3261,7 +3916,21 @@ export function createDemoMacOSMachO(): { name: string; bytes: Uint8Array } {
   writeStr(buf, off + 24, dylib2);
   off += sz3;
 
-  // Cmd 4: LC_CODE_SIGNATURE -> offset 0x700, size 0x500
+  // Cmd 4: LC_UUID (24 bytes)
+  dv.setUint32(off, 0x1b, true);
+  dv.setUint32(off + 4, 24, true);
+  buf.set(hexToBytes('9b2f7e44c10a48e2a7d1035f8c2b9e14'), off + 8);
+  off += 24;
+
+  // Cmd 5: LC_BUILD_VERSION (24 bytes: macOS minOS 13.0, SDK 14.5)
+  dv.setUint32(off, 0x32, true);
+  dv.setUint32(off + 4, 24, true);
+  dv.setUint32(off + 8, 1, true); // PLATFORM_MACOS
+  dv.setUint32(off + 12, (13 << 16) | (0 << 8), true); // minOS 13.0
+  dv.setUint32(off + 16, (14 << 16) | (5 << 8), true); // SDK 14.5
+  off += 24;
+
+  // Cmd 6: LC_CODE_SIGNATURE -> offset 0x700, size 0x500
   dv.setUint32(off, 0x1d, true);
   dv.setUint32(off + 4, 16, true);
   dv.setUint32(off + 8, 0x700, true);

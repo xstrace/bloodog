@@ -372,6 +372,38 @@ export function analyzeHostFleet(hosts: HostTriageSnapshot[]): HostAuditSummary 
       });
     }
 
+    // --- 9. Hosts File Hijack & Disabled Core Endpoint Protections ---
+    const suspHosts = (host.networkConfig?.hostsEntries || []).filter((h) => h.suspicious);
+    if (suspHosts.length > 0) {
+      addFinding({
+        ruleId: 'HT-018',
+        hostId: host.id,
+        hostname: host.metadata.hostname,
+        severity: 'high',
+        category: 'network',
+        title: `Hosts 文件存在 ${suspHosts.length} 条疑似安全域名劫持/屏蔽条目`,
+        evidence: suspHosts.map((h) => `${h.ip} -> ${h.hostnames.join(', ')}`).join(' ; '),
+        remediation: '检查 /etc/hosts 或 drivers\\etc\\hosts，清理屏蔽安全软件更新或劫持业务域名的恶意条目。',
+      });
+    }
+    const disabledCore = (host.securityControls || []).filter(
+      (c) =>
+        c.status === 'disabled' &&
+        /(Defender|SIP|Gatekeeper|SELinux|SSH Root)/i.test(c.name),
+    );
+    if (disabledCore.length > 0) {
+      addFinding({
+        ruleId: 'HT-019',
+        hostId: host.id,
+        hostname: host.metadata.hostname,
+        severity: 'high',
+        category: 'event',
+        title: `主机核心安全防护处于关闭状态 (${disabledCore.map((c) => c.name).join(' / ')})`,
+        evidence: disabledCore.map((c) => `${c.name}: ${c.detail}`).join(' ; '),
+        remediation: '核查是否被攻击者主动关闭防护（如 T1562.001 防御规避），尽快恢复实时防护与访问控制。',
+      });
+    }
+
     // --- Compute Host Risk Score (0-100) ---
     const hFindings = findingsByHost.get(host.id) || [];
     const wRisk =

@@ -14,7 +14,7 @@
 set -u
 export LC_ALL=C
 
-SCRIPT_VER="1.0"
+SCRIPT_VER="2.0"
 COLLECTED_AT="$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '1970-01-01T00:00:00Z')"
 TS_FILE="$(date -u '+%Y%m%d_%H%M%S' 2>/dev/null || echo 'snapshot')"
 HOST_NAME="$(hostname 2>/dev/null || uname -n 2>/dev/null || echo 'unknown-linux')"
@@ -75,15 +75,37 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 1. Host Metadata
+# 1. Host Metadata, Hardware, Network Config, Disks & Security Posture
 # ------------------------------------------------------------------------------
-echo "[1/7] 采集主机与系统基础信息..."
+echo "[1/7] 采集主机画像、硬件规格、网卡配置、磁盘与安全基线..."
 OS_PRETTY="$(awk -F= '/^PRETTY_NAME=/{gsub(/"/,"",$2); print $2; exit}' /etc/os-release 2>/dev/null || uname -o 2>/dev/null || echo 'Linux')"
 KERNEL_VER="$(uname -r 2>/dev/null || echo '')"
+ARCH_STR="$(uname -m 2>/dev/null || echo '')"
+FQDN_STR="$(hostname -f 2>/dev/null || echo "$HOST_NAME")"
 UPTIME_STR="$(uptime -p 2>/dev/null || uptime 2>/dev/null | sed 's/^ *//' || echo '')"
+BOOT_TIME="$(uptime -s 2>/dev/null | sed 's/ /T/;s/$/Z/' || echo '')"
 TZ_STR="$(date +%Z 2>/dev/null || echo 'UTC')"
 CURR_USER="$(id -un 2>/dev/null || whoami 2>/dev/null || echo 'unknown')"
 DOMAIN_STR="$(hostname -d 2>/dev/null || echo '')"
+
+# Hardware specs (100% read-only /proc & /sys)
+CPU_MODEL="$(awk -F: '/^model name/{gsub(/^[ \t]+/,"",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null || awk -F: '/^Hardware/{gsub(/^[ \t]+/,"",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null || echo '')"
+CPU_CORES="$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 0)"
+MEM_TOTAL_MB="$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)"
+MEM_USED_MB="$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^MemFree:/{f=$2} END{avail=(a>0?a:f); printf "%d", (t-avail)/1024}' /proc/meminfo 2>/dev/null || echo 0)"
+HW_VENDOR="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null | tr -d '\0\r\n' || echo '')"
+HW_MODEL="$(cat /sys/class/dmi/id/product_name 2>/dev/null | tr -d '\0\r\n' || echo '')"
+HW_SERIAL="$(cat /sys/class/dmi/id/product_serial 2>/dev/null | tr -d '\0\r\n' || echo '')"
+HW_UUID="$(cat /sys/class/dmi/id/product_uuid 2>/dev/null | tr -d '\0\r\n' || echo '')"
+VIRT_STR="Physical"
+if [ -f /.dockerenv ] || grep -qaE '(docker|kubepods|containerd)' /proc/1/cgroup 2>/dev/null; then
+  VIRT_STR="Container (Docker/K8s)"
+elif command -v systemd-detect-virt >/dev/null 2>&1; then
+  V_DET="$(systemd-detect-virt 2>/dev/null || echo 'none')"
+  [ -n "$V_DET" ] && [ "$V_DET" != "none" ] && VIRT_STR="VM ($V_DET)"
+elif printf '%s %s' "$HW_VENDOR" "$HW_MODEL" | grep -qiE '(vmware|qemu|kvm|virtualbox|xen|hyper-v|amazon|google|alibaba|tencent|openstack)'; then
+  VIRT_STR="VM (${HW_VENDOR:-Cloud})"
+fi
 
 IPS_RAW="$(run_t 5 ip -o -4 addr show | awk '$2 != "lo" {split($4,a,"/"); print a[1]}' | sort -u)"
 if [ -z "$IPS_RAW" ]; then
@@ -95,6 +117,136 @@ run_t 5 ip addr > "$WORK_DIR/raw/ip_addr.txt"
 run_t 5 ip route > "$WORK_DIR/raw/ip_route.txt"
 run_t 5 ip neigh > "$WORK_DIR/raw/arp_neigh.txt"
 cat /etc/hosts 2>/dev/null > "$WORK_DIR/raw/hosts.txt" || true
+
+# Structured Network Interfaces
+IFACES_JSON="$WORK_DIR/ifaces.jsonl"
+: > "$IFACES_JSON"
+awk '
+  function jesc(s,    r) { r = s; gsub(/\\/, "\\\\", r); gsub(/"/, "\\\"", r); gsub(/[\001-\037]/, "", r); return "\"" r "\"" }
+  function jarr(s,    n, a, i, out) {
+    if (s == "") return "[]"
+    n = split(s, a, "|"); out = "["
+    for (i = 1; i <= n; i++) out = out (i > 1 ? "," : "") jesc(a[i])
+    return out "]"
+  }
+  function flush_if() {
+    if (name == "") return
+    printf "{\"name\":%s,\"mac\":%s,\"ipv4\":%s,\"ipv6\":%s,\"status\":%s,\"mtu\":%d}\n", \
+      jesc(name), jesc(mac), jarr(v4), jarr(v6), jesc(status), mtu + 0
+  }
+  /^[0-9]+: / {
+    flush_if()
+    name = $2; sub(/:$/, "", name); sub(/@.*/, "", name)
+    mac = ""; v4 = ""; v6 = ""; mtu = 0; status = "DOWN"
+    if (match($0, /mtu [0-9]+/)) mtu = substr($0, RSTART + 4, RLENGTH - 4) + 0
+    if (match($0, /state [A-Z]+/)) {
+      st = substr($0, RSTART + 6, RLENGTH - 6)
+      status = (st == "UP" ? "UP" : (st == "DOWN" ? "DOWN" : ($3 ~ /UP/ ? "UP" : "UNKNOWN")))
+    } else if ($3 ~ /UP/) status = "UP"
+    next
+  }
+  /link\/ether / { mac = tolower($2); next }
+  /^[[:space:]]+inet / { v4 = (v4 == "" ? $2 : v4 "|" $2); next }
+  /^[[:space:]]+inet6 / { v6 = (v6 == "" ? $2 : v6 "|" $2); next }
+  END { flush_if() }
+' "$WORK_DIR/raw/ip_addr.txt" > "$IFACES_JSON"
+
+DEFAULT_GW="$(awk '/^default via /{print $3 ($5 != "" ? " ("$5")" : ""); exit}' "$WORK_DIR/raw/ip_route.txt" 2>/dev/null || echo '')"
+awk '/^nameserver[[:space:]]+/{print $2}' /etc/resolv.conf 2>/dev/null | sort -u > "$WORK_DIR/raw/dns.txt" || true
+
+HOSTS_JSON="$WORK_DIR/hosts_entries.jsonl"
+: > "$HOSTS_JSON"
+awk '
+  function jesc(s,    r) { r = s; gsub(/\\/, "\\\\", r); gsub(/"/, "\\\"", r); return "\"" r "\"" }
+  { sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+  NF >= 2 {
+    ip = $1
+    if ((ip == "127.0.0.1" || ip == "::1") && $2 ~ /^(localhost|localhost\.localdomain|ip6-.*)$/) next
+    hs = ""
+    for (i = 2; i <= NF; i++) hs = hs (i > 2 ? "," : "") jesc($i)
+    printf "{\"ip\":%s,\"hostnames\":[%s]}\n", jesc(ip), hs
+  }
+' "$WORK_DIR/raw/hosts.txt" | head -n 60 > "$HOSTS_JSON"
+
+ARP_JSON="$WORK_DIR/arp.jsonl"
+: > "$ARP_JSON"
+awk '
+  function jesc(s,    r) { r = s; gsub(/\\/, "\\\\", r); gsub(/"/, "\\\"", r); return "\"" r "\"" }
+  /lladdr/ {
+    ip = $1; iface = ""; mac = ""; st = $NF
+    for (i = 2; i <= NF; i++) {
+      if ($i == "dev" && i < NF) iface = $(i+1)
+      if ($i == "lladdr" && i < NF) mac = tolower($(i+1))
+    }
+    if (mac != "") printf "{\"ip\":%s,\"mac\":%s,\"iface\":%s,\"state\":%s}\n", jesc(ip), jesc(mac), jesc(iface), jesc(st)
+  }
+' "$WORK_DIR/raw/arp_neigh.txt" | head -n 80 > "$ARP_JSON"
+
+# Disks
+DISKS_JSON="$WORK_DIR/disks.jsonl"
+: > "$DISKS_JSON"
+run_t 5 df -kPT | awk '
+  function jesc(s,    r) { r = s; gsub(/\\/, "\\\\", r); gsub(/"/, "\\\"", r); return "\"" r "\"" }
+  NR == 1 { next }
+  $2 ~ /^(tmpfs|devtmpfs|squashfs|proc|sysfs|cgroup|cgroup2|devpts|mqueue|shm|overlay|nsfs|tracefs)$/ { next }
+  NF >= 7 {
+    tot = ($3 + 0) / 1048576; used = ($4 + 0) / 1048576; pct = $6; gsub(/%/, "", pct)
+    if (tot < 0.05) next
+    mnt = ""; for (i = 7; i <= NF; i++) mnt = (mnt == "" ? $i : mnt " " $i)
+    printf "{\"device\":%s,\"mountPoint\":%s,\"fsType\":%s,\"totalGb\":%.1f,\"usedGb\":%.1f,\"usedPercent\":%d}\n", \
+      jesc($1), jesc(mnt), jesc($2), tot, used, pct + 0
+  }
+' > "$DISKS_JSON"
+
+# Security Posture Controls
+SEC_JSON="$WORK_DIR/sec_controls.jsonl"
+: > "$SEC_JSON"
+add_sec() {
+  printf '{"name":%s,"status":%s,"detail":%s}\n' "$(json_str "$1")" "$(json_str "$2")" "$(json_str "$3")" >> "$SEC_JSON"
+}
+if command -v getenforce >/dev/null 2>&1; then
+  SE_ST="$(getenforce 2>/dev/null || echo 'Unknown')"
+  case "$SE_ST" in
+    Enforcing) add_sec "SELinux 强制访问控制" "enabled" "Enforcing" ;;
+    Permissive) add_sec "SELinux 强制访问控制" "warning" "Permissive（仅告警不拦截）" ;;
+    *) add_sec "SELinux 强制访问控制" "disabled" "$SE_ST" ;;
+  esac
+elif [ -d /sys/kernel/security/apparmor ]; then
+  add_sec "AppArmor 访问控制" "enabled" "内核 AppArmor 模块已激活"
+else
+  add_sec "MAC (SELinux / AppArmor)" "disabled" "未检测到 SELinux 或 AppArmor"
+fi
+if command -v ufw >/dev/null 2>&1; then
+  UFW_ST="$(ufw status 2>/dev/null | head -n 1 || echo '')"
+  case "$UFW_ST" in
+    *inactive*) add_sec "主机防火墙 (UFW)" "disabled" "$UFW_ST" ;;
+    *active*) add_sec "主机防火墙 (UFW)" "enabled" "$UFW_ST" ;;
+    *) add_sec "主机防火墙 (UFW)" "unknown" "${UFW_ST:-需要 root 读取}" ;;
+  esac
+elif command -v firewall-cmd >/dev/null 2>&1; then
+  FW_ST="$(firewall-cmd --state 2>/dev/null || echo 'unknown')"
+  [ "$FW_ST" = "running" ] && add_sec "主机防火墙 (firewalld)" "enabled" "running" || add_sec "主机防火墙 (firewalld)" "disabled" "$FW_ST"
+elif command -v iptables >/dev/null 2>&1; then
+  IPT_CNT="$(iptables -S 2>/dev/null | wc -l | tr -d ' ')"
+  [ "${IPT_CNT:-0}" -gt 3 ] && add_sec "主机防火墙 (iptables)" "enabled" "${IPT_CNT} 条规则" || add_sec "主机防火墙 (iptables)" "warning" "无显式拦截规则 (${IPT_CNT:-0} 条)"
+fi
+if [ -r /etc/ssh/sshd_config ]; then
+  SSH_ROOT="$(awk '/^[[:space:]]*PermitRootLogin[[:space:]]+/{v=$2} END{print v}' /etc/ssh/sshd_config 2>/dev/null)"
+  SSH_PASS="$(awk '/^[[:space:]]*PasswordAuthentication[[:space:]]+/{v=$2} END{print v}' /etc/ssh/sshd_config 2>/dev/null)"
+  case "$SSH_ROOT" in
+    no|prohibit-password|without-password) add_sec "SSH Root 密码登录限制" "enabled" "PermitRootLogin ${SSH_ROOT}" ;;
+    yes) add_sec "SSH Root 密码登录限制" "disabled" "PermitRootLogin yes（高危）" ;;
+    *) add_sec "SSH Root 登录策略" "warning" "默认配置（未显式禁用）" ;;
+  esac
+  case "$SSH_PASS" in
+    no) add_sec "SSH 密码认证" "enabled" "仅允许密钥登录 (PasswordAuthentication no)" ;;
+    yes) add_sec "SSH 密码认证" "warning" "允许密码暴力破解尝试 (PasswordAuthentication yes)" ;;
+  esac
+fi
+ASLR_VAL="$(cat /proc/sys/kernel/randomize_va_space 2>/dev/null || echo '')"
+if [ -n "$ASLR_VAL" ]; then
+  [ "$ASLR_VAL" = "2" ] && add_sec "内核内存随机化 (ASLR)" "enabled" "Full ASLR (2)" || add_sec "内核内存随机化 (ASLR)" "warning" "randomize_va_space=${ASLR_VAL}"
+fi
 
 # ------------------------------------------------------------------------------
 # 2. Processes (with /proc/<pid>/exe & deleted binary detection)
@@ -492,15 +644,30 @@ lines_to_json_array() {
 
 TRIAGE_JSON="$WORK_DIR/triage.json"
 {
-  printf '{"schemaVersion":"1.0","kind":"host_triage","metadata":{'
-  printf '"tool":"BloodDog-Triage","collectedAt":%s,"os":"linux","osVersion":%s,"kernel":%s,"hostname":%s,"domain":%s,"ips":' \
-    "$(json_str "$COLLECTED_AT")" "$(json_str "$OS_PRETTY")" "$(json_str "$KERNEL_VER")" \
-    "$(json_str "$HOST_NAME")" "$(json_str "$DOMAIN_STR")"
+  printf '{"schemaVersion":"2.0","kind":"host_triage","metadata":{'
+  printf '"tool":"BloodDog-Triage","collectorVersion":%s,"collectedAt":%s,"os":"linux","osVersion":%s,"kernel":%s,"arch":%s,"hostname":%s,"fqdn":%s,"domain":%s,"ips":' \
+    "$(json_str "$SCRIPT_VER")" "$(json_str "$COLLECTED_AT")" "$(json_str "$OS_PRETTY")" "$(json_str "$KERNEL_VER")" \
+    "$(json_str "$ARCH_STR")" "$(json_str "$HOST_NAME")" "$(json_str "$FQDN_STR")" "$(json_str "$DOMAIN_STR")"
   lines_to_json_array "$WORK_DIR/raw/ips.txt"
-  printf ',"currentUser":%s,"isElevated":%s,"uptime":%s,"timezone":%s,"warnings":' \
-    "$(json_str "$CURR_USER")" "$IS_ROOT" "$(json_str "$UPTIME_STR")" "$(json_str "$TZ_STR")"
+  printf ',"currentUser":%s,"isElevated":%s,"uptime":%s,"bootTime":%s,"timezone":%s,"warnings":' \
+    "$(json_str "$CURR_USER")" "$IS_ROOT" "$(json_str "$UPTIME_STR")" "$(json_str "$BOOT_TIME")" "$(json_str "$TZ_STR")"
   lines_to_json_array "$WARNINGS_FILE"
-  printf '},"processes":'
+  printf '},"hardware":{"arch":%s,"cpuModel":%s,"cpuCores":%d,"memoryTotalMb":%d,"memoryUsedMb":%d,"manufacturer":%s,"model":%s,"serialNumber":%s,"uuid":%s,"virtualization":%s}' \
+    "$(json_str "$ARCH_STR")" "$(json_str "$CPU_MODEL")" "${CPU_CORES:-0}" "${MEM_TOTAL_MB:-0}" "${MEM_USED_MB:-0}" \
+    "$(json_str "$HW_VENDOR")" "$(json_str "$HW_MODEL")" "$(json_str "$HW_SERIAL")" "$(json_str "$HW_UUID")" "$(json_str "$VIRT_STR")"
+  printf ',"networkConfig":{"interfaces":'
+  jsonl_to_array "$IFACES_JSON"
+  printf ',"defaultGateway":%s,"dnsServers":' "$(json_str "$DEFAULT_GW")"
+  lines_to_json_array "$WORK_DIR/raw/dns.txt"
+  printf ',"hostsEntries":'
+  jsonl_to_array "$HOSTS_JSON"
+  printf ',"arpNeighbors":'
+  jsonl_to_array "$ARP_JSON"
+  printf '},"disks":'
+  jsonl_to_array "$DISKS_JSON"
+  printf ',"securityControls":'
+  jsonl_to_array "$SEC_JSON"
+  printf ',"processes":'
   jsonl_to_array "$PROCS_JSON"
   printf ',"connections":'
   jsonl_to_array "$CONNS_JSON"

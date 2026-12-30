@@ -12,7 +12,7 @@
 set -u
 export LC_ALL=C
 
-SCRIPT_VER="1.0"
+SCRIPT_VER="2.0"
 COLLECTED_AT="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 TS_FILE="$(date -u '+%Y%m%d_%H%M%S')"
 HOST_NAME="$(scutil --get ComputerName 2>/dev/null || hostname -s 2>/dev/null || echo 'macos-host')"
@@ -56,16 +56,165 @@ else
   printf '%s\n' "当前以普通用户 ($(id -un)) 运行，部分系统级进程网络映射建议用 sudo bash triage_macos.sh 采集。" >> "$WARNINGS_FILE"
 fi
 
-# 1. Host Metadata
-echo "[1/7] 采集 macOS 系统与网络基础信息..."
+# 1. Host Metadata, Hardware, Network Config, Disks & Security Posture
+echo "[1/7] 采集 macOS 主机画像、硬件、网卡、磁盘与安全基线..."
 OS_VER="$(sw_vers -productName 2>/dev/null) $(sw_vers -productVersion 2>/dev/null) ($(sw_vers -buildVersion 2>/dev/null))"
 KERNEL_VER="$(uname -r 2>/dev/null || echo '')"
+ARCH_STR="$(uname -m 2>/dev/null || echo '')"
+FQDN_STR="$(hostname -f 2>/dev/null || echo "$HOST_NAME")"
 UPTIME_STR="$(uptime 2>/dev/null | sed 's/^ *//' || echo '')"
 TZ_STR="$(date +%Z 2>/dev/null || echo 'UTC')"
 CURR_USER="$(id -un 2>/dev/null || echo 'unknown')"
 
-ifconfig 2>/dev/null | awk '/inet / && $2 != "127.0.0.1" {print $2}' | sort -u > "$WORK_DIR/raw/ips.txt"
+# Hardware specs
+CPU_MODEL="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || sysctl -n hw.model 2>/dev/null || echo 'Apple Silicon')"
+CPU_CORES="$(sysctl -n hw.ncpu 2>/dev/null || echo 0)"
+MEM_BYTES="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+MEM_TOTAL_MB="$(awk -v b="${MEM_BYTES:-0}" 'BEGIN { printf "%d", b / 1048576 }')"
+MEM_USED_MB="$(vm_stat 2>/dev/null | awk '
+  /page size of/ { gsub(/[^0-9]/, "", $8); ps = $8 + 0 }
+  /Pages active:/ { gsub(/\./, "", $3); act = $3 + 0 }
+  /Pages wired down:/ { gsub(/\./, "", $4); wired = $4 + 0 }
+  /Pages occupied by compressor:/ { gsub(/\./, "", $5); comp = $5 + 0 }
+  END { if (ps == 0) ps = 4096; printf "%d", ((act + wired + comp) * ps) / 1048576 }
+')"
+HW_MODEL="$(sysctl -n hw.model 2>/dev/null || echo '')"
+IOREG_PLAT="$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null || true)"
+HW_SERIAL="$(printf '%s\n' "$IOREG_PLAT" | awk -F'"' '/IOPlatformSerialNumber/{print $4; exit}')"
+HW_UUID="$(printf '%s\n' "$IOREG_PLAT" | awk -F'"' '/IOPlatformUUID/{print $4; exit}')"
+BOOT_EPOCH="$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*sec = \([0-9]*\).*/\1/p')"
+BOOT_TIME=""
+[ -n "$BOOT_EPOCH" ] && BOOT_TIME="$(date -u -r "$BOOT_EPOCH" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '')"
+VIRT_STR="Physical"
+sysctl -n machdep.cpu.features 2>/dev/null | grep -qw "VMM" && VIRT_STR="Virtual Machine"
+
+# Network Interfaces, Gateway, DNS, Hosts, ARP
+IFCONFIG_RAW="$WORK_DIR/raw/ifconfig.txt"
+ifconfig 2>/dev/null > "$IFCONFIG_RAW" || true
+awk '/inet / && $2 != "127.0.0.1" {print $2}' "$IFCONFIG_RAW" | sort -u > "$WORK_DIR/raw/ips.txt"
 cat /etc/hosts 2>/dev/null > "$WORK_DIR/raw/hosts.txt" || true
+
+IFACES_JSON="$WORK_DIR/ifaces.jsonl"
+: > "$IFACES_JSON"
+awk '
+  function jesc(s,    r) {
+    r = s; gsub(/\\/, "\\\\", r); gsub(/"/, "\\\"", r); gsub(/[\001-\037]/, "", r); return "\"" r "\""
+  }
+  function jarr(s,    n, a, i, out) {
+    if (s == "") return "[]"
+    n = split(s, a, "|"); out = "["
+    for (i = 1; i <= n; i++) out = out (i > 1 ? "," : "") jesc(a[i])
+    return out "]"
+  }
+  function flush_if() {
+    if (name == "") return
+    if (status == "") status = (flags ~ /UP/ ? "UP" : "DOWN")
+    printf "{\"name\":%s,\"mac\":%s,\"ipv4\":%s,\"ipv6\":%s,\"status\":%s,\"mtu\":%d}\n", \
+      jesc(name), jesc(mac), jarr(v4), jarr(v6), jesc(status), mtu + 0
+  }
+  /^[a-zA-Z0-9._-]+: flags=/ {
+    flush_if()
+    name = $1; sub(/:$/, "", name)
+    flags = $2; mtu = 0; mac = ""; v4 = ""; v6 = ""; status = ""
+    if (match($0, /mtu [0-9]+/)) { mtu = substr($0, RSTART + 4, RLENGTH - 4) + 0 }
+    next
+  }
+  /^[[:space:]]+ether / { mac = tolower($2); next }
+  /^[[:space:]]+inet / { v4 = (v4 == "" ? $2 : v4 "|" $2); next }
+  /^[[:space:]]+inet6 / { ip6 = $2; sub(/%.*/, "", ip6); v6 = (v6 == "" ? ip6 : v6 "|" ip6); next }
+  /^[[:space:]]+status: / { status = ($2 == "active" ? "UP" : "DOWN"); next }
+  END { flush_if() }
+' "$IFCONFIG_RAW" > "$IFACES_JSON"
+
+GW_LINE="$(route -n get default 2>/dev/null || true)"
+GW_IP="$(printf '%s\n' "$GW_LINE" | awk '/gateway:/{print $2; exit}')"
+GW_IF="$(printf '%s\n' "$GW_LINE" | awk '/interface:/{print $2; exit}')"
+DEFAULT_GW="$GW_IP"
+[ -n "$GW_IP" ] && [ -n "$GW_IF" ] && DEFAULT_GW="${GW_IP} (${GW_IF})"
+
+scutil --dns 2>/dev/null | awk '/nameserver\[[0-9]+\]/{print $3}' | sort -u > "$WORK_DIR/raw/dns.txt" || true
+
+HOSTS_JSON="$WORK_DIR/hosts_entries.jsonl"
+: > "$HOSTS_JSON"
+awk '
+  function jesc(s,    r) { r = s; gsub(/\\/, "\\\\", r); gsub(/"/, "\\\"", r); return "\"" r "\"" }
+  { sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+  NF >= 2 {
+    ip = $1
+    if ((ip == "127.0.0.1" || ip == "::1" || ip == "255.255.255.255") && $2 ~ /^(localhost|broadcasthost)$/) next
+    hs = ""
+    for (i = 2; i <= NF; i++) hs = hs (i > 2 ? "," : "") jesc($i)
+    printf "{\"ip\":%s,\"hostnames\":[%s]}\n", jesc(ip), hs
+  }
+' "$WORK_DIR/raw/hosts.txt" | head -n 60 > "$HOSTS_JSON"
+
+ARP_JSON="$WORK_DIR/arp.jsonl"
+: > "$ARP_JSON"
+arp -an 2>/dev/null > "$WORK_DIR/raw/arp.txt" || true
+awk '
+  function jesc(s,    r) { r = s; gsub(/\\/, "\\\\", r); gsub(/"/, "\\\"", r); return "\"" r "\"" }
+  /\([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\) at [0-9a-f:]+/ {
+    ip = $2; gsub(/^\(|\)$/, "", ip)
+    mac = tolower($4)
+    if (mac == "(incomplete)") next
+    iface = ""
+    for (i = 5; i <= NF; i++) if ($i == "on" && i < NF) iface = $(i+1)
+    printf "{\"ip\":%s,\"mac\":%s,\"iface\":%s}\n", jesc(ip), jesc(mac), jesc(iface)
+  }
+' "$WORK_DIR/raw/arp.txt" | head -n 80 > "$ARP_JSON"
+
+# Disks
+DISKS_JSON="$WORK_DIR/disks.jsonl"
+: > "$DISKS_JSON"
+df -kP 2>/dev/null | awk '
+  function jesc(s,    r) { r = s; gsub(/\\/, "\\\\", r); gsub(/"/, "\\\"", r); return "\"" r "\"" }
+  NR == 1 { next }
+  $1 ~ /^(devfs|map |com\.apple\.TimeMachine)/ { next }
+  NF >= 6 {
+    dev = $1; tot = ($2 + 0) / 1048576; used = ($3 + 0) / 1048576
+    pct = $5; gsub(/%/, "", pct)
+    mnt = ""; for (i = 6; i <= NF; i++) mnt = (mnt == "" ? $i : mnt " " $i)
+    if (tot < 0.05) next
+    printf "{\"device\":%s,\"mountPoint\":%s,\"fsType\":\"apfs\",\"totalGb\":%.1f,\"usedGb\":%.1f,\"usedPercent\":%d}\n", \
+      jesc(dev), jesc(mnt), tot, used, pct + 0
+  }
+' > "$DISKS_JSON"
+
+# Security Controls (macOS SIP, Gatekeeper, FileVault, Application Firewall, SSH)
+SEC_JSON="$WORK_DIR/sec_controls.jsonl"
+: > "$SEC_JSON"
+add_sec() {
+  printf '{"name":%s,"status":%s,"detail":%s}\n' "$(json_str "$1")" "$(json_str "$2")" "$(json_str "$3")" >> "$SEC_JSON"
+}
+SIP_OUT="$(csrutil status 2>/dev/null || echo 'unknown')"
+case "$SIP_OUT" in
+  *enabled*) add_sec "SIP (系统完整性保护)" "enabled" "$SIP_OUT" ;;
+  *disabled*) add_sec "SIP (系统完整性保护)" "disabled" "$SIP_OUT" ;;
+  *) add_sec "SIP (系统完整性保护)" "unknown" "$SIP_OUT" ;;
+esac
+GK_OUT="$(spctl --status 2>&1 || echo 'unknown')"
+case "$GK_OUT" in
+  *enabled*) add_sec "Gatekeeper 应用签名防护" "enabled" "$GK_OUT" ;;
+  *disabled*) add_sec "Gatekeeper 应用签名防护" "disabled" "$GK_OUT" ;;
+  *) add_sec "Gatekeeper 应用签名防护" "unknown" "$GK_OUT" ;;
+esac
+FV_OUT="$(fdesetup status 2>/dev/null || echo 'unknown')"
+case "$FV_OUT" in
+  *"FileVault is On"*) add_sec "FileVault 磁盘加密" "enabled" "$FV_OUT" ;;
+  *"FileVault is Off"*) add_sec "FileVault 磁盘加密" "warning" "$FV_OUT" ;;
+  *) add_sec "FileVault 磁盘加密" "unknown" "$FV_OUT" ;;
+esac
+FW_OUT="$(/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate 2>/dev/null || echo 'unknown')"
+case "$FW_OUT" in
+  *enabled*|*"State = 1"*|*"State = 2"*) add_sec "macOS 应用防火墙" "enabled" "$FW_OUT" ;;
+  *disabled*|*"State = 0"*) add_sec "macOS 应用防火墙" "disabled" "$FW_OUT" ;;
+  *) add_sec "macOS 应用防火墙" "unknown" "$FW_OUT" ;;
+esac
+if launchctl list 2>/dev/null | grep -q 'com.openssh.sshd'; then
+  add_sec "Remote Login (SSH 服务)" "warning" "sshd 正在运行（允许远程 SSH 登录）"
+else
+  add_sec "Remote Login (SSH 服务)" "enabled" "未开启远程 SSH 服务"
+fi
 
 # 2. Processes
 echo "[2/7] 采集运行进程树..."
@@ -260,14 +409,25 @@ lines_to_json_array() {
 
 TRIAGE_JSON="$WORK_DIR/triage.json"
 {
-  printf '{"schemaVersion":"1.0","kind":"host_triage","metadata":{'
-  printf '"tool":"BloodDog-Triage","collectedAt":%s,"os":"macos","osVersion":%s,"kernel":%s,"hostname":%s,"domain":"","ips":' \
-    "$(json_str "$COLLECTED_AT")" "$(json_str "$OS_VER")" "$(json_str "$KERNEL_VER")" "$(json_str "$HOST_NAME")"
+  printf '{"schemaVersion":"2.0","kind":"host_triage","metadata":{'
+  printf '"tool":"BloodDog-Triage","collectorVersion":%s,"collectedAt":%s,"os":"macos","osVersion":%s,"kernel":%s,"arch":%s,"hostname":%s,"fqdn":%s,"domain":"","ips":' \
+    "$(json_str "$SCRIPT_VER")" "$(json_str "$COLLECTED_AT")" "$(json_str "$OS_VER")" "$(json_str "$KERNEL_VER")" \
+    "$(json_str "$ARCH_STR")" "$(json_str "$HOST_NAME")" "$(json_str "$FQDN_STR")"
   lines_to_json_array "$WORK_DIR/raw/ips.txt"
-  printf ',"currentUser":%s,"isElevated":%s,"uptime":%s,"timezone":%s,"warnings":' \
-    "$(json_str "$CURR_USER")" "$IS_ROOT" "$(json_str "$UPTIME_STR")" "$(json_str "$TZ_STR")"
+  printf ',"currentUser":%s,"isElevated":%s,"uptime":%s,"bootTime":%s,"timezone":%s,"warnings":' \
+    "$(json_str "$CURR_USER")" "$IS_ROOT" "$(json_str "$UPTIME_STR")" "$(json_str "$BOOT_TIME")" "$(json_str "$TZ_STR")"
   lines_to_json_array "$WARNINGS_FILE"
-  printf '},"processes":'; jsonl_to_array "$PROCS_JSON"
+  printf '},"hardware":{"arch":%s,"cpuModel":%s,"cpuCores":%d,"memoryTotalMb":%d,"memoryUsedMb":%d,"manufacturer":"Apple Inc.","model":%s,"serialNumber":%s,"uuid":%s,"virtualization":%s}' \
+    "$(json_str "$ARCH_STR")" "$(json_str "$CPU_MODEL")" "${CPU_CORES:-0}" "${MEM_TOTAL_MB:-0}" "${MEM_USED_MB:-0}" \
+    "$(json_str "$HW_MODEL")" "$(json_str "$HW_SERIAL")" "$(json_str "$HW_UUID")" "$(json_str "$VIRT_STR")"
+  printf ',"networkConfig":{"interfaces":'; jsonl_to_array "$IFACES_JSON"
+  printf ',"defaultGateway":%s,"dnsServers":' "$(json_str "$DEFAULT_GW")"
+  lines_to_json_array "$WORK_DIR/raw/dns.txt"
+  printf ',"hostsEntries":'; jsonl_to_array "$HOSTS_JSON"
+  printf ',"arpNeighbors":'; jsonl_to_array "$ARP_JSON"
+  printf '},"disks":'; jsonl_to_array "$DISKS_JSON"
+  printf ',"securityControls":'; jsonl_to_array "$SEC_JSON"
+  printf ',"processes":'; jsonl_to_array "$PROCS_JSON"
   printf ',"connections":'; jsonl_to_array "$CONNS_JSON"
   printf ',"persistence":'; jsonl_to_array "$PERSIST_JSON"
   printf ',"users":'; jsonl_to_array "$USERS_JSON"

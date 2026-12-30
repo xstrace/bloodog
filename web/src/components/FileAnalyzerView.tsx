@@ -4,10 +4,10 @@ import {
   ArrowUpRight,
   Binary,
   Check,
-  CheckCircle2,
   Code2,
   Copy,
   Crosshair,
+  Download,
   FileCode2,
   FileSearch,
   FileSpreadsheet,
@@ -16,16 +16,15 @@ import {
   Fingerprint,
   FolderArchive,
   Image,
-  KeyRound,
-  Layers,
+  Info,
   Link2,
   Lock,
   Mail,
   Plus,
   Search,
-  Shield,
   ShieldAlert,
   Sparkles,
+  Tag,
   Trash2,
 } from 'lucide-react';
 import {
@@ -42,6 +41,7 @@ import {
   type ArtifactAnalysisResult,
   type XorCandidate,
 } from '../engine/artifactAnalyzer';
+import { FileBasicDetailsPanel } from './FileBasicDetailsPanel';
 import { LoadingProgressOverlay } from './LoadingProgressOverlay';
 import { SeverityBadge } from './uiTheme';
 
@@ -54,7 +54,55 @@ interface FileAnalyzerViewProps {
   onHuntIoc: (ioc: string) => void;
 }
 
-type DetailTab = 'overview' | 'deep' | 'deobf' | 'strings' | 'hex';
+type DetailTab = 'overview' | 'details' | 'deep' | 'deobf' | 'strings' | 'hex';
+
+function buildArtifactMarkdown(art: ArtifactAnalysisResult): string {
+  const lines: string[] = [
+    `# BloodDog 离线文件静态分析报告`,
+    ``,
+    `- **文件名**: \`${art.fileName}\``,
+    `- **研判结论**: ${art.verdictLabel}（风险指数 ${art.riskScore}/100）`,
+    `- **类型 / MIME**: ${art.format} (${art.formatDescription}) · \`${art.mimeType}\``,
+    `- **大小 / 信息熵**: ${formatBytes(art.size)} (${art.size} bytes) · 熵值 ${art.entropy}/8.00`,
+    `- **SHA-256**: \`${art.hashes.sha256}\``,
+    `- **SHA-1**: \`${art.hashes.sha1}\``,
+    `- **MD5**: \`${art.hashes.md5}\``,
+    `- **SHA-512**: \`${art.hashes.sha512}\``,
+  ];
+  if (art.binary?.extended?.imphash) lines.push(`- **Imphash**: \`${art.binary.extended.imphash}\``);
+  if (art.binary?.extended?.authentihash) lines.push(`- **Authentihash**: \`${art.binary.extended.authentihash}\``);
+  if (art.binary?.extended?.cdHash) lines.push(`- **CDHash**: \`${art.binary.extended.cdHash}\``);
+  if (art.fileDescription.fields.length > 0) {
+    lines.push(``, `## 文件描述与元信息`);
+    for (const f of art.fileDescription.fields) {
+      lines.push(`- **${f.label}**: ${f.value}`);
+    }
+  }
+  if (art.findings.length > 0) {
+    lines.push(``, `## 静态威胁命中 (${art.findings.length})`);
+    for (const f of art.findings) {
+      lines.push(`- [${f.severity.toUpperCase()}]${f.mitre ? ` (${f.mitre})` : ''} **${f.title}** — ${f.detail}`);
+    }
+  }
+  if (art.iocs.publicIps.length > 0 || art.iocs.urls.length > 0 || art.iocs.domains.length > 0) {
+    lines.push(``, `## 内嵌 IOC`);
+    if (art.iocs.publicIps.length) lines.push(`- **公网 IP**: ${art.iocs.publicIps.join(', ')}`);
+    if (art.iocs.urls.length) lines.push(`- **URL**: ${art.iocs.urls.slice(0, 10).join(', ')}`);
+    if (art.iocs.domains.length) lines.push(`- **域名**: ${art.iocs.domains.slice(0, 10).join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
+function downloadArtifactJsonReport(art: ArtifactAnalysisResult) {
+  const { rawBytes: _omitRaw, archiveChildren: _omitChildren, ...safe } = art;
+  const blob = new Blob([JSON.stringify(safe, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${art.fileName.replace(/[^A-Za-z0-9._-]/g, '_')}_bloodog_report.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -136,7 +184,6 @@ export function FileAnalyzerView({
         res.office ||
         res.pdf ||
         res.lnk ||
-        res.binary ||
         res.archiveEntries ||
         res.imagePolyglot ||
         res.certificate,
@@ -211,7 +258,6 @@ export function FileAnalyzerView({
     if (active.office) return { label: `Office / 文档剖析 (${active.office.suite})`, icon: FileSpreadsheet };
     if (active.pdf) return { label: `PDF 结构与脚本审计`, icon: FileText };
     if (active.lnk) return { label: `LNK 快捷方式溯源`, icon: Link2 };
-    if (active.binary) return { label: `${active.binary.platform} 二进制结构`, icon: Layers };
     if (active.imagePolyglot) return { label: `图片尾部隐写/图种检测`, icon: Image };
     if (active.certificate) return { label: `X.509 证书详情`, icon: Fingerprint };
     if (active.archiveEntries) return { label: `压缩包内嵌文件 (${active.archiveEntries.length})`, icon: FolderArchive };
@@ -503,54 +549,139 @@ export function FileAnalyzerView({
 
       {active && (
         <>
-          {/* File Fingerprint & Entropy Summary Card */}
+          {/* File Identity, Description, Hashes & Entropy Summary Card */}
           <div className="apple-card rounded-2xl p-5 space-y-4">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span
-                  className="px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold"
-                  style={{
-                    backgroundColor: verdictStyle(active.verdict).bg,
-                    color: verdictStyle(active.verdict).fg,
-                  }}
-                >
-                  {active.verdictLabel} · 风险指数 {active.riskScore}/100
-                </span>
-                <span
-                  className="px-2.5 py-0.5 rounded-full text-[11.5px] font-mono font-semibold"
-                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                >
-                  {active.binary ? `${active.binary.platform} · ${active.binary.formatLabel}` : active.format}
-                </span>
-                {active.binary?.architecture && (
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span
-                    className="px-2.5 py-0.5 rounded-full text-[11.5px] font-medium"
-                    style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                    className="px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold"
+                    style={{
+                      backgroundColor: verdictStyle(active.verdict).bg,
+                      color: verdictStyle(active.verdict).fg,
+                    }}
                   >
-                    {active.binary.architecture}
+                    {active.verdictLabel} · 风险指数 {active.riskScore}/100
                   </span>
+                  <span
+                    className="px-2.5 py-0.5 rounded-full text-[11.5px] font-mono font-semibold"
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  >
+                    {active.binary ? `${active.binary.platform} · ${active.binary.formatLabel}` : active.format}
+                  </span>
+                  {active.binary?.architecture && (
+                    <span
+                      className="px-2.5 py-0.5 rounded-full text-[11.5px] font-medium"
+                      style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                    >
+                      {active.binary.architecture}
+                    </span>
+                  )}
+                  <span
+                    className="px-2.5 py-0.5 rounded-full text-[11px] font-mono"
+                    style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-tertiary)' }}
+                  >
+                    {active.mimeType}
+                  </span>
+                  {active.extensionMismatch && (
+                    <span
+                      className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
+                      style={{ backgroundColor: 'var(--red-solid)', color: '#fff' }}
+                    >
+                      ⚠ 扩展名伪装
+                    </span>
+                  )}
+                </div>
+
+                <h2 className="text-[20px] font-bold tracking-tight break-all" style={{ color: 'var(--text-primary)' }}>
+                  {active.fileName}
+                </h2>
+
+                {/* Immediate File Description & Provenance Line (VirusTotal / Sigcheck style!) */}
+                {(active.fileDescription.headline || active.fileDescription.vendorOrAuthor || active.fileDescription.originalName) && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
+                    {active.fileDescription.headline && (
+                      <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {active.fileDescription.headline}
+                      </span>
+                    )}
+                    {active.fileDescription.vendorOrAuthor && (
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        厂商/来源: <strong>{active.fileDescription.vendorOrAuthor}</strong>
+                      </span>
+                    )}
+                    {active.fileDescription.version && (
+                      <span className="font-mono text-[11.5px] px-2 py-0.5 rounded-full" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}>
+                        v{active.fileDescription.version}
+                      </span>
+                    )}
+                    {active.fileDescription.originalName && (
+                      <span
+                        className="font-mono text-[11.5px] px-2 py-0.5 rounded-full font-semibold"
+                        style={
+                          active.findings.some((f) => f.id === 'pe_orig_name_mismatch')
+                            ? { backgroundColor: 'var(--red-soft)', color: 'var(--red)' }
+                            : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }
+                        }
+                      >
+                        原始名: {active.fileDescription.originalName}
+                      </span>
+                    )}
+                  </div>
                 )}
+
+                <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                  {active.binary ? active.binary.subType : active.formatDescription} · 大小{' '}
+                  <strong className="font-mono">{formatBytes(active.size)}</strong> ({active.size.toLocaleString()} B) · 信息熵{' '}
+                  <strong
+                    className="font-mono"
+                    style={{ color: active.entropy >= 7.1 ? 'var(--red)' : 'var(--text-primary)' }}
+                  >
+                    {active.entropy} / 8.00
+                  </strong>
+                  {active.binary?.compileTime && (
+                    <>
+                      {' '}
+                      · 编译时间 <strong className="font-mono">{active.binary.compileTime}</strong>
+                    </>
+                  )}
+                  {active.fileLastModified && (
+                    <>
+                      {' '}
+                      · 修改时间 <strong className="font-mono">{active.fileLastModified}</strong>
+                    </>
+                  )}
+                </p>
               </div>
 
-              <h2 className="text-[20px] font-bold tracking-tight break-all" style={{ color: 'var(--text-primary)' }}>
-                {active.fileName}
-              </h2>
-              <p className="text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
-                {active.binary ? active.binary.subType : active.formatDescription} · 大小{' '}
-                <strong className="font-mono">{formatBytes(active.size)}</strong> · 信息熵{' '}
-                <strong
-                  className="font-mono"
-                  style={{ color: active.entropy >= 7.1 ? 'var(--red)' : 'var(--text-primary)' }}
+              {/* 100% Offline Report Export Actions */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={() => copyText('md_report', buildArtifactMarkdown(active))}
+                  className="apple-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-[11.5px]"
+                  title="复制 Markdown 格式情报研判摘要（纯本地）"
                 >
-                  {active.entropy} / 8.00
-                </strong>
-                {active.binary?.compileTime && (
-                  <>
-                    {' '}
-                    · 编译时间 <strong className="font-mono">{active.binary.compileTime}</strong>
-                  </>
-                )}
-              </p>
+                  {copiedKey === 'md_report' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" style={{ color: 'var(--green)' }} />
+                      已复制摘要
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      复制摘要
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={() => downloadArtifactJsonReport(active)}
+                  className="apple-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-[11.5px]"
+                  title="离线导出结构化 JSON 分析报告"
+                >
+                  <Download className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  导出 JSON
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -558,14 +689,16 @@ export function FileAnalyzerView({
                 className="lg:col-span-2 rounded-xl p-3.5 space-y-1.5 text-[11.5px]"
                 style={{ backgroundColor: 'var(--bg-surface-alt)', border: '1px solid var(--border)' }}
               >
-                {(
-                  [
-                    { label: 'SHA-256', val: active.hashes.sha256 },
-                    { label: 'SHA-1', val: active.hashes.sha1 },
-                    { label: 'MD5', val: active.hashes.md5 },
-                    { label: 'Magic', val: active.magicHex || '—' },
-                  ] as const
-                ).map((row) => (
+                {[
+                  { label: 'SHA-256', val: active.hashes.sha256 },
+                  { label: 'SHA-1', val: active.hashes.sha1 },
+                  { label: 'MD5', val: active.hashes.md5 },
+                  ...(active.binary?.extended?.imphash
+                    ? [{ label: 'Imphash', val: active.binary.extended.imphash }]
+                    : active.binary?.extended?.cdHash
+                      ? [{ label: 'CDHash', val: active.binary.extended.cdHash }]
+                      : [{ label: 'Magic', val: active.magicHex || '—' }]),
+                ].map((row) => (
                   <div key={row.label} className="flex items-center gap-2.5">
                     <span className="w-16 shrink-0 font-semibold" style={{ color: 'var(--text-tertiary)' }}>
                       {row.label}
@@ -622,16 +755,16 @@ export function FileAnalyzerView({
                     />
                   ))}
                 </div>
-                <div className="flex justify-between text-[10px] pt-1" style={{ color: 'var(--text-tertiary)' }}>
-                  <span>0x0</span>
-                  <span>红色 &ge;7.1 提示加壳/加密</span>
-                  <span>EOF</span>
+                <div className="flex justify-between text-[10px] pt-1 font-mono" style={{ color: 'var(--text-tertiary)' }}>
+                  <span>ASCII {active.byteStats.printableRatio}%</span>
+                  <span>NULL {active.byteStats.nullRatio}%</span>
+                  <span>高字节 {active.byteStats.highByteRatio}%</span>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Detail Sub-tabs */}
+          {/* Detail Sub-tabs (VirusTotal-style: Detection / Details / Format-Deep / Deobf / Strings / Hex) */}
           <div className="apple-segmented flex-wrap">
             <button
               onClick={() => setDetailTab('overview')}
@@ -639,7 +772,16 @@ export function FileAnalyzerView({
               className="apple-segmented-item inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
             >
               <ShieldAlert className="w-3.5 h-3.5" />
-              威胁结论与 IOC ({active.findings.length})
+              检测研判与能力 ({active.findings.length})
+            </button>
+            <button
+              onClick={() => setDetailTab('details')}
+              data-active={detailTab === 'details'}
+              className="apple-segmented-item inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+            >
+              <Info className="w-3.5 h-3.5" />
+              基础属性与元信息
+              {active.binary ? ` (${active.binary.platform} 结构)` : ` (${active.fileDescription.fields.length})`}
             </button>
             {deepTabMeta && (
               <button
@@ -685,51 +827,136 @@ export function FileAnalyzerView({
             </button>
           </div>
 
-          {/* TAB 1: Overview & IOCs */}
+          {/* TAB 1: Overview, MITRE Capabilities, Findings, Quick Description & IOCs */}
           {detailTab === 'overview' && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              <div className="lg:col-span-2 apple-card rounded-2xl p-5 space-y-3.5">
-                <h3 className="text-[15px] font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
-                  <AlertTriangle className="w-4 h-4" style={{ color: 'var(--red-solid)' }} />
-                  自动化静态威胁研判 ({active.findings.length})
-                </h3>
-                {active.findings.length === 0 ? (
-                  <div className="p-8 rounded-xl text-center text-[13px] font-medium" style={{ backgroundColor: 'var(--green-soft)', color: 'var(--green)' }}>
-                    未命中恶意二进制、宏、钓鱼伪装或高危脚本规则。
+            <div className="space-y-5">
+              {/* MITRE ATT&CK Capabilities Strip (when capabilities hit) */}
+              {active.capabilities.length > 0 && (
+                <div className="apple-card rounded-2xl p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-[14.5px] font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                      <Crosshair className="w-4 h-4" style={{ color: 'var(--indigo)' }} />
+                      MITRE ATT&CK 行为能力画像 ({active.capabilities.length} 项战术特征)
+                    </h3>
+                    <button
+                      onClick={() => setDetailTab('details')}
+                      className="text-[12px] font-medium cursor-pointer hover:underline"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      查看基础属性、描述与结构详情 →
+                    </button>
                   </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {active.findings.map((f) => (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {active.capabilities.slice(0, 9).map((cap, idx) => (
                       <div
-                        key={f.id}
-                        className="rounded-xl p-3.5 space-y-2"
+                        key={idx}
+                        className="rounded-xl p-3 space-y-1 text-[12px]"
                         style={{ backgroundColor: 'var(--bg-surface-alt)', border: '1px solid var(--border)' }}
                       >
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <SeverityBadge severity={f.severity} />
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}>
-                            {f.category}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[10.5px] font-semibold truncate" style={{ color: 'var(--text-secondary)' }}>
+                            {cap.tactic}
                           </span>
-                          {f.mitre && (
-                            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold" style={{ backgroundColor: 'var(--indigo-soft)', color: 'var(--indigo)' }}>
-                              {f.mitre}
-                            </span>
-                          )}
-                          <span className="text-[13.5px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {f.title}
+                          <span
+                            className="px-1.5 py-0.2 rounded font-mono text-[10px] font-bold shrink-0"
+                            style={{ backgroundColor: 'var(--indigo-soft)', color: 'var(--indigo)' }}
+                          >
+                            {cap.techniqueId}
                           </span>
                         </div>
-                        <div className="p-2.5 rounded-lg font-mono text-[11.5px] break-all" style={{ backgroundColor: 'var(--bg-code)', color: 'var(--text-secondary)' }}>
-                          {f.detail}
+                        <div className="font-semibold leading-snug" style={{ color: 'var(--text-primary)' }}>
+                          {cap.label}
                         </div>
                       </div>
                     ))}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
-              <div className="space-y-5">
-                {active.binary && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <div className="lg:col-span-2 apple-card rounded-2xl p-5 space-y-3.5">
+                  <h3 className="text-[15px] font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                    <AlertTriangle className="w-4 h-4" style={{ color: 'var(--red-solid)' }} />
+                    自动化静态威胁研判 ({active.findings.length})
+                  </h3>
+                  {active.findings.length === 0 ? (
+                    <div className="p-8 rounded-xl text-center text-[13px] font-medium" style={{ backgroundColor: 'var(--green-soft)', color: 'var(--green)' }}>
+                      未命中恶意二进制、宏、钓鱼伪装或高危脚本规则。
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {active.findings.map((f) => (
+                        <div
+                          key={f.id}
+                          className="rounded-xl p-3.5 space-y-2"
+                          style={{ backgroundColor: 'var(--bg-surface-alt)', border: '1px solid var(--border)' }}
+                        >
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <SeverityBadge severity={f.severity} />
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}>
+                              {f.category}
+                            </span>
+                            {f.mitre && (
+                              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold" style={{ backgroundColor: 'var(--indigo-soft)', color: 'var(--indigo)' }}>
+                                {f.mitre}
+                              </span>
+                            )}
+                            <span className="text-[13.5px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                              {f.title}
+                            </span>
+                          </div>
+                          <div className="p-2.5 rounded-lg font-mono text-[11.5px] break-all" style={{ backgroundColor: 'var(--bg-code)', color: 'var(--text-secondary)' }}>
+                            {f.detail}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-5">
+                  {/* File Description & Metadata Quick Card (right column) */}
+                  {active.fileDescription.fields.length > 0 && (
+                    <div className="apple-card rounded-2xl p-5 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-[14.5px] font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                          <Tag className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                          文件描述与元信息
+                        </h3>
+                        <button
+                          onClick={() => setDetailTab('details')}
+                          className="text-[11.5px] font-medium cursor-pointer hover:underline"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          全部 ({active.fileDescription.fields.length}) →
+                        </button>
+                      </div>
+                      <div className="space-y-1.5 text-[12px]">
+                        {active.fileDescription.fields.slice(0, 7).map((f) => (
+                          <div
+                            key={f.label}
+                            className="p-2 rounded-lg flex flex-col gap-0.5"
+                            style={{
+                              backgroundColor: f.alert ? 'var(--red-soft)' : 'var(--bg-surface-alt)',
+                              border: `1px solid ${f.alert ? 'var(--red-border)' : 'var(--border)'}`,
+                            }}
+                          >
+                            <span className="text-[10.5px]" style={{ color: f.alert ? 'var(--red)' : 'var(--text-tertiary)' }}>
+                              {f.label}
+                            </span>
+                            <span
+                              className={`${f.mono ? 'font-mono text-[11.5px]' : ''} font-medium break-all`}
+                              style={{ color: f.alert ? 'var(--red)' : 'var(--text-primary)' }}
+                            >
+                              {f.value}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {active.binary && (
                   <div className="apple-card rounded-2xl p-5 space-y-3">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <h3 className="text-[14.5px] font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
@@ -943,8 +1170,12 @@ export function FileAnalyzerView({
                   )}
                 </div>
               </div>
+              </div>
             </div>
           )}
+
+          {/* TAB 1.5: VirusTotal-Style Basic Properties, File Description & Binary Structure Details */}
+          {detailTab === 'details' && <FileBasicDetailsPanel artifact={active} />}
 
           {/* TAB 2: Format-Specific Deep Forensic Inspector */}
           {detailTab === 'deep' && (
@@ -1376,118 +1607,6 @@ export function FileAnalyzerView({
                     </div>
                   )}
                 </div>
-              )}
-
-              {/* 2G. BINARY EXECUTABLES (PE / ELF / Mach-O) */}
-              {active.binary && (
-                <>
-                  <div className="apple-card rounded-2xl p-5 space-y-3">
-                    <h3 className="text-[14.5px] font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
-                      <Shield className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-                      安全缓解特性 ({active.binary.platform})
-                    </h3>
-                    <div className="flex flex-wrap gap-2">
-                      {active.binary.mitigations.map((m) => (
-                        <span
-                          key={m.name}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-medium"
-                          style={m.enabled ? { backgroundColor: 'var(--green-soft)', color: 'var(--green)' } : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
-                        >
-                          {m.enabled ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
-                          {m.name}: {m.enabled ? '已开启' : '未开启'}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="apple-card rounded-2xl overflow-hidden">
-                    <div className="px-5 py-3 text-[14px] font-semibold" style={{ backgroundColor: 'var(--bg-surface-alt)', borderBottom: '1px solid var(--border)' }}>
-                      节区 / 段表结构 ({active.binary.sections.length})
-                    </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-[12.5px] text-left">
-                        <thead style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border)' }}>
-                          <tr>
-                            <th className="py-2 px-4">名称</th>
-                            <th className="py-2 px-3">VA</th>
-                            <th className="py-2 px-3">大小</th>
-                            <th className="py-2 px-3">权限</th>
-                            <th className="py-2 px-3">熵值</th>
-                            <th className="py-2 px-4">标记</th>
-                          </tr>
-                        </thead>
-                        <tbody className="font-mono">
-                          {active.binary.sections.map((s, idx) => (
-                            <tr key={`${s.name}_${idx}`} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                              <td className="py-2 px-4 font-semibold">{s.name}</td>
-                              <td className="py-2 px-3" style={{ color: 'var(--text-secondary)' }}>{s.virtualAddr}</td>
-                              <td className="py-2 px-3" style={{ color: 'var(--text-secondary)' }}>{formatBytes(s.rawSize)}</td>
-                              <td className="py-2 px-3">
-                                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold" style={s.permissions.includes('W') && s.permissions.includes('X') ? { backgroundColor: 'var(--red-soft)', color: 'var(--red)' } : { backgroundColor: 'var(--bg-subtle)' }}>
-                                  {s.permissions}
-                                </span>
-                              </td>
-                              <td className="py-2 px-3" style={{ color: s.entropy >= 7.1 ? 'var(--red)' : 'var(--text-secondary)' }}>
-                                {s.entropy.toFixed(2)}
-                              </td>
-                              <td className="py-2 px-4 font-sans">
-                                {s.flags.length ? s.flags.join(' · ') : '正常'}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  {active.binary.signature.entitlementsXml && (
-                    <div className="apple-card rounded-2xl p-5 space-y-2.5">
-                      <h3 className="text-[14.5px] font-semibold flex items-center gap-2">
-                        <KeyRound className="w-4 h-4" style={{ color: 'var(--purple)' }} />
-                        macOS Entitlements 权限清单 (LC_CODE_SIGNATURE)
-                      </h3>
-                      <pre className="p-3.5 rounded-xl font-mono text-[11.5px] overflow-x-auto" style={{ backgroundColor: 'var(--bg-code)' }}>
-                        {active.binary.signature.entitlementsXml}
-                      </pre>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                    <div className="apple-card rounded-2xl p-5 space-y-2.5">
-                      <h3 className="text-[14.5px] font-semibold">依赖库与导入表 ({active.binary.libraries.length})</h3>
-                      <div className="space-y-2 max-h-72 overflow-y-auto">
-                        {active.binary.libraries.map((lib, idx) => (
-                          <div key={idx} className="p-2.5 rounded-xl" style={{ backgroundColor: 'var(--bg-surface-alt)', border: '1px solid var(--border)' }}>
-                            <div className="font-mono text-[12px] font-semibold" style={{ color: 'var(--accent)' }}>{lib.name}</div>
-                            {lib.functions.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-1.5">
-                                {lib.functions.slice(0, 32).map((fn) => (
-                                  <span key={fn} className="px-1.5 py-0.5 rounded font-mono text-[10.5px]" style={{ backgroundColor: 'var(--bg-code)' }}>
-                                    {fn}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="apple-card rounded-2xl p-5 space-y-2.5">
-                      <h3 className="text-[14.5px] font-semibold">高危 API 命中 ({active.binary.suspiciousApis.length})</h3>
-                      <div className="space-y-2 max-h-72 overflow-y-auto">
-                        {active.binary.suspiciousApis.map((hit, idx) => (
-                          <div key={idx} className="p-2.5 rounded-xl flex items-center justify-between gap-2 text-[12px]" style={{ backgroundColor: 'var(--bg-surface-alt)', border: '1px solid var(--border)' }}>
-                            <div>
-                              <div className="font-mono font-semibold" style={{ color: 'var(--red)' }}>{hit.library}!{hit.api}</div>
-                              <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{hit.category}</div>
-                            </div>
-                            <SeverityBadge severity={hit.severity} />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </>
               )}
 
               {/* 2H. ZIP ARCHIVE ENTRIES WITH RECURSIVE DRILL-DOWN */}

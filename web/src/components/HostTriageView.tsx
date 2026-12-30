@@ -49,6 +49,7 @@ import {
   type IpScope,
 } from '../engine/hostAnalytics';
 import { getGraphPalette, SeverityBadge, type ThemeMode } from './uiTheme';
+import { HostAssetProfilePanel } from './HostAssetProfilePanel';
 
 let dagreInitHost = false;
 if (!dagreInitHost) {
@@ -56,7 +57,7 @@ if (!dagreInitHost) {
   dagreInitHost = true;
 }
 
-type HostTab = 'overview' | 'processes' | 'network' | 'persistence' | 'timeline' | 'stacking';
+type HostTab = 'overview' | 'system' | 'processes' | 'network' | 'persistence' | 'timeline' | 'stacking';
 
 interface HostTriageViewProps {
   hosts: HostTriageSnapshot[];
@@ -1010,6 +1011,7 @@ export function HostTriageView({
         <div className="apple-segmented">
           {[
             { id: 'overview', label: '风险研判总览', icon: ShieldAlert, count: activeFindings.length },
+            { id: 'system', label: '主机画像与配置', icon: Server },
             { id: 'processes', label: '交互式进程树', icon: Cpu },
             { id: 'network', label: '网络外联拓扑', icon: Network },
             { id: 'persistence', label: '持久化与账号', icon: KeyRound },
@@ -1063,6 +1065,17 @@ export function HostTriageView({
         {/* TAB 1: Overview & Findings */}
         {tab === 'overview' && (
           <>
+            {/* Host Identity, Hardware, Network & Posture Hero Card (whenever 1 host is focused) */}
+            {activeHosts.length === 1 && (
+              <HostAssetProfilePanel
+                host={activeHosts[0]}
+                compact
+                onOpenFullProfile={() => setTab('system')}
+                onOpenCollectorGuide={onOpenCollectorGuide}
+                onHuntIoc={onHuntIoc}
+              />
+            )}
+
             {/* KPI Row */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
               {[
@@ -1162,6 +1175,17 @@ export function HostTriageView({
                           >
                             {h.metadata.osVersion} · {h.metadata.ips.join(', ')}
                           </div>
+                          {h.hardware && (
+                            <div
+                              className="text-[11px] font-mono mt-1 truncate"
+                              style={{ color: 'var(--text-tertiary)' }}
+                            >
+                              {h.hardware.cpuCores ? `${h.hardware.cpuCores}C` : ''}
+                              {h.hardware.memoryTotalMb ? ` / ${(h.hardware.memoryTotalMb / 1024).toFixed(0)}G RAM` : ''}
+                              {h.hardware.virtualization ? ` · ${h.hardware.virtualization}` : ''}
+                              {h.networkConfig?.interfaces?.[0]?.mac ? ` · ${h.networkConfig.interfaces[0].mac}` : ''}
+                            </div>
+                          )}
                         </div>
                         <span
                           className="px-2.5 py-1 rounded-full font-mono text-[13px] font-bold tabular-nums"
@@ -1311,6 +1335,20 @@ export function HostTriageView({
               )}
             </div>
           </>
+        )}
+
+        {/* TAB 1.5: Host Asset Profile, Hardware, NICs, Disks & Security Posture */}
+        {tab === 'system' && (
+          <div className="space-y-6">
+            {activeHosts.map((h) => (
+              <HostAssetProfilePanel
+                key={h.id}
+                host={h}
+                onOpenCollectorGuide={onOpenCollectorGuide}
+                onHuntIoc={onHuntIoc}
+              />
+            ))}
+          </div>
         )}
 
         {/* TAB 2: Interactive Process Tree & Program Grouping */}

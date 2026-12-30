@@ -33,17 +33,142 @@ if (-not $IsElevated) {
 }
 
 Write-Host "================================================================" -ForegroundColor Cyan
-Write-Host "  BloodDog Windows 应急取证只读采集器 v1.0" -ForegroundColor Cyan
+Write-Host "  BloodDog Windows 应急取证只读采集器 v2.0" -ForegroundColor Cyan
 Write-Host "  主机: $HostName | 管理员权限: $IsElevated | 时间: $CollectedAt"
 Write-Host "================================================================" -ForegroundColor Cyan
 
-# 1. Host Metadata
-Write-Host "[1/7] 采集系统与网络基础信息..."
+# 1. Host Metadata, Hardware, Network Config, Disks & Security Posture
+Write-Host "[1/7] 采集主机画像、硬件规格、网卡配置、磁盘与安全基线..."
 $cs = Get-CimInstance Win32_ComputerSystem
 $os = Get-CimInstance Win32_OperatingSystem
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+$bios = Get-CimInstance Win32_BIOS | Select-Object -First 1
+$csp = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
 $ips = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -ExpandProperty IPAddress -Unique)
 $uptimeSpan = (Get-Date) - $os.LastBootUpTime
 $uptimeStr = "up {0}d {1}h {2}m" -f [int]$uptimeSpan.TotalDays, $uptimeSpan.Hours, $uptimeSpan.Minutes
+$bootIso = if ($os.LastBootUpTime) { $os.LastBootUpTime.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") } else { "" }
+$fqdn = if ($cs.PartOfDomain -and $cs.Domain) { "$HostName.$($cs.Domain)" } else { $HostName }
+$memTotalMb = [int][math]::Round(([double]$cs.TotalPhysicalMemory / 1MB))
+$memFreeMb = [int][math]::Round(([double]$os.FreePhysicalMemory / 1024))
+$memUsedMb = [Math]::Max(0, $memTotalMb - $memFreeMb)
+$virtStr = "Physical"
+if (("$($cs.Manufacturer) $($cs.Model)") -match '(VMware|Virtual|KVM|QEMU|Hyper-V|Xen|Amazon|Google|Parallels)') {
+    $virtStr = "VM ($($cs.Manufacturer))"
+}
+$hardware = [ordered]@{
+    arch           = [string]$os.OSArchitecture
+    cpuModel       = [string]$cpu.Name
+    cpuCores       = [int]$cs.NumberOfLogicalProcessors
+    memoryTotalMb  = $memTotalMb
+    memoryUsedMb   = $memUsedMb
+    manufacturer   = [string]$cs.Manufacturer
+    model          = [string]$cs.Model
+    serialNumber   = [string]$bios.SerialNumber
+    uuid           = [string]$csp.UUID
+    virtualization = $virtStr
+}
+
+# Network Interfaces, Gateway, DNS, Hosts, ARP
+$ifacesList = New-Object System.Collections.Generic.List[object]
+foreach ($nic in (Get-NetAdapter)) {
+    $v4 = @(Get-NetIPAddress -InterfaceIndex $nic.ifIndex -AddressFamily IPv4 | ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" })
+    $v6 = @(Get-NetIPAddress -InterfaceIndex $nic.ifIndex -AddressFamily IPv6 | Where-Object { $_.IPAddress -notlike 'fe80*' } | ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" })
+    $st = if ($nic.Status -eq 'Up') { 'UP' } else { 'DOWN' }
+    $ifacesList.Add([ordered]@{
+        name   = [string]$nic.Name
+        mac    = ([string]$nic.MacAddress).ToLower().Replace('-', ':')
+        ipv4   = $v4
+        ipv6   = $v6
+        status = $st
+        mtu    = [int]$nic.MtuSize
+        type   = [string]$nic.InterfaceDescription
+    })
+}
+$defRoute = Get-NetRoute -DestinationPrefix "0.0.0.0/0" | Sort-Object RouteMetric | Select-Object -First 1
+$defaultGw = if ($defRoute) { "$($defRoute.NextHop) ($($defRoute.InterfaceAlias))" } else { "" }
+$dnsServers = @(Get-DnsClientServerAddress -AddressFamily IPv4 | ForEach-Object { $_.ServerAddresses } | Where-Object { $_ } | Select-Object -Unique)
+$hostsEntries = New-Object System.Collections.Generic.List[object]
+$hostsPath = "$env:SystemRoot\System32\drivers\etc\hosts"
+if (Test-Path $hostsPath) {
+    Get-Content $hostsPath | ForEach-Object {
+        $line = ($_ -replace '#.*', '').Trim()
+        if ($line) {
+            $parts = $line -split '\s+'
+            if ($parts.Length -ge 2 -and -not (($parts[0] -in @('127.0.0.1','::1')) -and $parts[1] -eq 'localhost')) {
+                $hostsEntries.Add([ordered]@{ ip = $parts[0]; hostnames = @($parts[1..($parts.Length-1)]) })
+            }
+        }
+    }
+}
+$arpList = New-Object System.Collections.Generic.List[object]
+foreach ($n in (Get-NetNeighbor -AddressFamily IPv4 | Where-Object { $_.State -in @('Reachable','Stale','Permanent') } | Select-Object -First 60)) {
+    if ($n.LinkLayerAddress -and $n.LinkLayerAddress -ne '00-00-00-00-00-00') {
+        $arpList.Add([ordered]@{
+            ip    = [string]$n.IPAddress
+            mac   = ([string]$n.LinkLayerAddress).ToLower().Replace('-', ':')
+            iface = [string]$n.InterfaceAlias
+            state = [string]$n.State
+        })
+    }
+}
+$networkConfig = [ordered]@{
+    interfaces     = @($ifacesList)
+    defaultGateway = $defaultGw
+    dnsServers     = $dnsServers
+    hostsEntries   = @($hostsEntries)
+    arpNeighbors   = @($arpList)
+}
+
+# Disks
+$disksList = New-Object System.Collections.Generic.List[object]
+foreach ($d in (Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3")) {
+    $totGb = [math]::Round(([double]$d.Size / 1GB), 1)
+    $usedGb = [math]::Round((([double]$d.Size - [double]$d.FreeSpace) / 1GB), 1)
+    $pct = if ($d.Size -gt 0) { [int][math]::Round((([double]$d.Size - [double]$d.FreeSpace) / [double]$d.Size) * 100) } else { 0 }
+    $disksList.Add([ordered]@{
+        device      = [string]$d.DeviceID
+        mountPoint  = [string]$d.DeviceID
+        fsType      = [string]$d.FileSystem
+        totalGb     = $totGb
+        usedGb      = $usedGb
+        usedPercent = $pct
+    })
+}
+
+# Security Posture Controls
+$secControls = New-Object System.Collections.Generic.List[object]
+try {
+    $mp = Get-MpComputerStatus
+    if ($mp) {
+        $secControls.Add([ordered]@{
+            name   = "Windows Defender 实时防护"
+            status = if ($mp.RealTimeProtectionEnabled) { "enabled" } else { "disabled" }
+            detail = "RTP=$($mp.RealTimeProtectionEnabled) · AV=$($mp.AntivirusEnabled) · Sig=$($mp.AntivirusSignatureVersion)"
+        })
+    }
+} catch {}
+try {
+    $fwProfs = @(Get-NetFirewallProfile)
+    $offProfs = @($fwProfs | Where-Object { -not $_.Enabled } | Select-Object -ExpandProperty Name)
+    $secControls.Add([ordered]@{
+        name   = "Windows 防火墙"
+        status = if ($offProfs.Count -eq 0) { "enabled" } else { "disabled" }
+        detail = if ($offProfs.Count -eq 0) { "Domain / Private / Public 全部已启用" } else { "已关闭配置集: $($offProfs -join ', ')" }
+    })
+} catch {}
+$uac = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name EnableLUA).EnableLUA
+$secControls.Add([ordered]@{
+    name   = "UAC 用户账户控制"
+    status = if ($uac -eq 1) { "enabled" } else { "disabled" }
+    detail = "EnableLUA=$uac"
+})
+$rdpDeny = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server" -Name fDenyTSConnections).fDenyTSConnections
+$secControls.Add([ordered]@{
+    name   = "RDP 远程桌面服务"
+    status = if ($rdpDeny -eq 1) { "enabled" } else { "warning" }
+    detail = if ($rdpDeny -eq 1) { "已禁用 RDP (fDenyTSConnections=1)" } else { "已开启 RDP 远程桌面 (3389)" }
+})
 
 # 2. Processes
 Write-Host "[2/7] 采集进程树、完整命令行与可执行路径..."
@@ -327,31 +452,39 @@ foreach ($cd in $checkDirs) {
 
 # Assemble & Zip
 $snapshot = [ordered]@{
-    schemaVersion   = "1.0"
-    kind            = "host_triage"
-    metadata        = [ordered]@{
-        tool        = "BloodDog-Triage"
-        collectedAt = $CollectedAt
-        os          = "windows"
-        osVersion   = [string]$os.Caption
-        kernel      = [string]$os.Version
-        hostname    = $HostName
-        domain      = [string]$cs.Domain
-        ips         = $ips
-        currentUser = "$env:USERDOMAIN\$env:USERNAME"
-        isElevated  = $IsElevated
-        uptime      = $uptimeStr
-        timezone    = [TimeZoneInfo]::Local.StandardName
-        warnings    = @($Warnings)
+    schemaVersion    = "2.0"
+    kind             = "host_triage"
+    metadata         = [ordered]@{
+        tool             = "BloodDog-Triage"
+        collectorVersion = "2.0"
+        collectedAt      = $CollectedAt
+        os               = "windows"
+        osVersion        = [string]$os.Caption
+        kernel           = [string]$os.Version
+        arch             = [string]$os.OSArchitecture
+        hostname         = $HostName
+        fqdn             = $fqdn
+        domain           = [string]$cs.Domain
+        ips              = $ips
+        currentUser      = "$env:USERDOMAIN\$env:USERNAME"
+        isElevated       = $IsElevated
+        uptime           = $uptimeStr
+        bootTime         = $bootIso
+        timezone         = [TimeZoneInfo]::Local.StandardName
+        warnings         = @($Warnings)
     }
-    processes       = @($processes)
-    connections     = @($connections)
-    persistence     = @($persistence)
-    users           = @($users)
-    logins          = @($logins)
-    commands        = @($commands)
-    suspiciousFiles = @($suspFiles)
-    events          = @($events)
+    hardware         = $hardware
+    networkConfig    = $networkConfig
+    disks            = @($disksList)
+    securityControls = @($secControls)
+    processes        = @($processes)
+    connections      = @($connections)
+    persistence      = @($persistence)
+    users            = @($users)
+    logins           = @($logins)
+    commands         = @($commands)
+    suspiciousFiles  = @($suspFiles)
+    events           = @($events)
 }
 
 $triageJsonPath = Join-Path $WorkDir "triage.json"

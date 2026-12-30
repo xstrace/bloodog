@@ -1,14 +1,17 @@
 [
   {
-    "schemaVersion": "1.0",
+    "schemaVersion": "2.0",
     "kind": "host_triage",
     "metadata": {
       "tool": "BloodDog-Triage",
+      "collectorVersion": "2.0",
       "collectedAt": "2026-12-29T11:46:37.831713Z",
       "os": "linux",
       "osVersion": "Ubuntu 22.04.4 LTS",
       "kernel": "5.15.0-112-generic",
+      "arch": "x86_64",
       "hostname": "web-prod-01",
+      "fqdn": "web-prod-01.corp.local",
       "domain": "corp.local",
       "ips": [
         "10.10.20.15"
@@ -16,9 +19,75 @@
       "currentUser": "root",
       "isElevated": true,
       "uptime": "up 48 days, 6 hours",
+      "bootTime": "2026-11-11T05:46:37Z",
       "timezone": "UTC",
       "warnings": []
     },
+    "hardware": {
+      "arch": "x86_64",
+      "cpuModel": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+      "cpuCores": 8,
+      "memoryTotalMb": 16384,
+      "memoryUsedMb": 9420,
+      "manufacturer": "VMware, Inc.",
+      "model": "VMware Virtual Platform",
+      "serialNumber": "VMware-42 18 9b 71 c0 3a 11 4d-9e 02 1f 44 88 21 a0 15",
+      "uuid": "42189b71-c03a-114d-9e02-1f448821a015",
+      "virtualization": "VM (vmware)"
+    },
+    "networkConfig": {
+      "interfaces": [
+        {
+          "name": "ens192",
+          "mac": "00:50:56:a1:20:15",
+          "ipv4": ["10.10.20.15/24"],
+          "ipv6": ["fe80::250:56ff:fea1:2015/64"],
+          "status": "UP",
+          "mtu": 1500,
+          "type": "Ethernet / NIC"
+        },
+        {
+          "name": "docker0",
+          "mac": "02:42:ac:11:00:01",
+          "ipv4": ["172.17.0.1/16"],
+          "ipv6": [],
+          "status": "UP",
+          "mtu": 1500,
+          "type": "Virtual / Bridge"
+        },
+        {
+          "name": "lo",
+          "mac": "",
+          "ipv4": ["127.0.0.1/8"],
+          "ipv6": ["::1/128"],
+          "status": "UP",
+          "mtu": 65536,
+          "type": "Loopback"
+        }
+      ],
+      "defaultGateway": "10.10.20.1 (ens192)",
+      "dnsServers": ["10.10.10.10", "10.10.10.11"],
+      "hostsEntries": [
+        { "ip": "10.10.20.50", "hostnames": ["win-jump-01.corp.local", "jump"] },
+        { "ip": "127.0.0.1", "hostnames": ["security.ubuntu.com", "update.crowdstrike.com"], "suspicious": true }
+      ],
+      "arpNeighbors": [
+        { "ip": "10.10.20.1", "mac": "00:1b:54:c2:01:01", "iface": "ens192", "state": "REACHABLE" },
+        { "ip": "10.10.20.16", "mac": "00:50:56:a1:20:16", "iface": "ens192", "state": "REACHABLE" },
+        { "ip": "10.10.20.50", "mac": "00:50:56:a1:20:50", "iface": "ens192", "state": "STALE" }
+      ]
+    },
+    "disks": [
+      { "device": "/dev/sda2", "mountPoint": "/", "fsType": "ext4", "totalGb": 120.0, "usedGb": 68.4, "usedPercent": 57 },
+      { "device": "/dev/sdb1", "mountPoint": "/var/www", "fsType": "xfs", "totalGb": 500.0, "usedGb": 192.0, "usedPercent": 38 }
+    ],
+    "securityControls": [
+      { "name": "AppArmor 访问控制", "status": "enabled", "detail": "内核 AppArmor 模块已激活" },
+      { "name": "主机防火墙 (UFW)", "status": "disabled", "detail": "Status: inactive" },
+      { "name": "SSH Root 密码登录限制", "status": "warning", "detail": "PermitRootLogin prohibit-password" },
+      { "name": "SSH 密码认证", "status": "warning", "detail": "PasswordAuthentication yes（存在爆破面）" },
+      { "name": "内核内存随机化 (ASLR)", "status": "enabled", "detail": "Full ASLR (2)" }
+    ],
     "processes": [
       {
         "pid": 1,
@@ -495,11 +564,14 @@
     "kind": "host_triage",
     "metadata": {
       "tool": "BloodDog-Triage",
+      "collectorVersion": "2.0",
       "collectedAt": "2026-12-29T11:46:37.831713Z",
       "os": "linux",
       "osVersion": "Ubuntu 22.04.4 LTS",
       "kernel": "5.15.0-112-generic",
+      "arch": "x86_64",
       "hostname": "app-prod-02",
+      "fqdn": "app-prod-02.corp.local",
       "domain": "corp.local",
       "ips": [
         "10.10.20.16"
@@ -507,9 +579,51 @@
       "currentUser": "root",
       "isElevated": true,
       "uptime": "up 48 days, 6 hours",
+      "bootTime": "2026-11-11T05:46:37Z",
       "timezone": "UTC",
       "warnings": []
     },
+    "hardware": {
+      "arch": "x86_64",
+      "cpuModel": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+      "cpuCores": 8,
+      "memoryTotalMb": 16384,
+      "memoryUsedMb": 6144,
+      "manufacturer": "VMware, Inc.",
+      "model": "VMware Virtual Platform",
+      "serialNumber": "VMware-42 18 9b 71 c0 3a 11 4d-9e 02 1f 44 88 21 a0 16",
+      "uuid": "42189b71-c03a-114d-9e02-1f448821a016",
+      "virtualization": "VM (vmware)"
+    },
+    "networkConfig": {
+      "interfaces": [
+        {
+          "name": "ens192",
+          "mac": "00:50:56:a1:20:16",
+          "ipv4": ["10.10.20.16/24"],
+          "ipv6": ["fe80::250:56ff:fea1:2016/64"],
+          "status": "UP",
+          "mtu": 1500,
+          "type": "Ethernet / NIC"
+        }
+      ],
+      "defaultGateway": "10.10.20.1 (ens192)",
+      "dnsServers": ["10.10.10.10", "10.10.10.11"],
+      "hostsEntries": [],
+      "arpNeighbors": [
+        { "ip": "10.10.20.1", "mac": "00:1b:54:c2:01:01", "iface": "ens192", "state": "REACHABLE" },
+        { "ip": "10.10.20.15", "mac": "00:50:56:a1:20:15", "iface": "ens192", "state": "REACHABLE" }
+      ]
+    },
+    "disks": [
+      { "device": "/dev/sda2", "mountPoint": "/", "fsType": "ext4", "totalGb": 120.0, "usedGb": 41.2, "usedPercent": 34 }
+    ],
+    "securityControls": [
+      { "name": "AppArmor 访问控制", "status": "enabled", "detail": "内核 AppArmor 模块已激活" },
+      { "name": "主机防火墙 (UFW)", "status": "enabled", "detail": "Status: active" },
+      { "name": "SSH Root 密码登录限制", "status": "enabled", "detail": "PermitRootLogin no" },
+      { "name": "SSH 密码认证", "status": "enabled", "detail": "仅允许密钥登录 (PasswordAuthentication no)" }
+    ],
     "processes": [
       {
         "pid": 1,
@@ -728,15 +842,18 @@
     "events": []
   },
   {
-    "schemaVersion": "1.0",
+    "schemaVersion": "2.0",
     "kind": "host_triage",
     "metadata": {
       "tool": "BloodDog-Triage",
+      "collectorVersion": "2.0",
       "collectedAt": "2026-12-29T11:46:37.831713Z",
       "os": "windows",
       "osVersion": "Microsoft Windows Server 2019 Standard",
       "kernel": "10.0.17763",
+      "arch": "64-bit",
       "hostname": "WIN-JUMP-01",
+      "fqdn": "WIN-JUMP-01.CORP.LOCAL",
       "domain": "CORP.LOCAL",
       "ips": [
         "10.10.20.50"
@@ -744,9 +861,62 @@
       "currentUser": "CORP\\adm_zhangwei",
       "isElevated": true,
       "uptime": "up 21d 14h 10m",
+      "bootTime": "2026-12-07T21:36:37Z",
       "timezone": "China Standard Time",
       "warnings": []
     },
+    "hardware": {
+      "arch": "AMD64 (64-bit)",
+      "cpuModel": "Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz",
+      "cpuCores": 16,
+      "memoryTotalMb": 32768,
+      "memoryUsedMb": 14820,
+      "manufacturer": "Dell Inc.",
+      "model": "PowerEdge R740",
+      "serialNumber": "CN-08Y9X2-DELL-991A",
+      "uuid": "4C4C4544-0059-3910-8058-B2C04F323931",
+      "virtualization": "Physical"
+    },
+    "networkConfig": {
+      "interfaces": [
+        {
+          "name": "Ethernet0",
+          "mac": "00:50:56:a1:20:50",
+          "ipv4": ["10.10.20.50/24"],
+          "ipv6": [],
+          "status": "UP",
+          "mtu": 1500,
+          "type": "Intel(R) X710 10GbE"
+        },
+        {
+          "name": "Mgmt-OOB",
+          "mac": "d4:ae:52:9a:10:02",
+          "ipv4": ["10.10.99.50/24"],
+          "ipv6": [],
+          "status": "UP",
+          "mtu": 1500,
+          "type": "Broadcom NetXtreme Gigabit"
+        }
+      ],
+      "defaultGateway": "10.10.20.1 (Ethernet0)",
+      "dnsServers": ["10.10.10.10", "10.10.10.11"],
+      "hostsEntries": [],
+      "arpNeighbors": [
+        { "ip": "10.10.20.1", "mac": "00:1b:54:c2:01:01", "iface": "Ethernet0", "state": "Reachable" },
+        { "ip": "10.10.20.15", "mac": "00:50:56:a1:20:15", "iface": "Ethernet0", "state": "Reachable" },
+        { "ip": "10.10.10.10", "mac": "00:50:56:a1:10:10", "iface": "Ethernet0", "state": "Reachable" }
+      ]
+    },
+    "disks": [
+      { "device": "C:", "mountPoint": "C:", "fsType": "NTFS", "totalGb": 200.0, "usedGb": 118.6, "usedPercent": 59 },
+      { "device": "D:", "mountPoint": "D:", "fsType": "NTFS", "totalGb": 1000.0, "usedGb": 412.5, "usedPercent": 41 }
+    ],
+    "securityControls": [
+      { "name": "Windows Defender 实时防护", "status": "disabled", "detail": "RTP=False（实时防护疑似被关闭！）" },
+      { "name": "Windows 防火墙", "status": "warning", "detail": "已关闭配置集: Public" },
+      { "name": "UAC 用户账户控制", "status": "enabled", "detail": "EnableLUA=1" },
+      { "name": "RDP 远程桌面服务", "status": "warning", "detail": "已开启 RDP 远程桌面 (3389)" }
+    ],
     "processes": [
       {
         "pid": 4,
