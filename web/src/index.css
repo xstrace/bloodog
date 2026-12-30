@@ -177,7 +177,6 @@
     -moz-osx-font-smoothing: grayscale;
     letter-spacing: -0.008em;
     overflow-x: hidden;
-    transition: background-color 0.2s ease, color 0.2s ease;
   }
 
   code, pre, .font-mono {
@@ -228,7 +227,6 @@
   border-radius: 7.5px;
   font-weight: 500;
   color: var(--text-secondary);
-  transition: all 0.16s ease;
   cursor: pointer;
 }
 
@@ -264,7 +262,7 @@
   font-weight: 500;
   border-radius: 10px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: border-color 0.12s ease, opacity 0.12s ease;
   cursor: pointer;
 }
 
@@ -293,4 +291,37 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Smooth GPU-accelerated directional packet-flow animation for Traffic Flow Map */
+@keyframes bloodog-flow-stream {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.bloodog-flow-animated {
+  stroke-dasharray: 6 10;
+  animation: bloodog-flow-stream 1.15s linear infinite;
+}
+
+.bloodog-flow-animated-fast {
+  stroke-dasharray: 8 8;
+  animation: bloodog-flow-stream 0.65s linear infinite;
+}
+
+@keyframes bloodog-alert-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(255, 59, 48, 0.34);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(255, 59, 48, 0);
+  }
+}
+
+.bloodog-alert-ring {
+  animation: bloodog-alert-pulse 2.2s ease-in-out infinite;
 }

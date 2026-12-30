@@ -599,7 +599,7 @@ export function App() {
                     setModule(item.id);
                     setDrawerNodeId(null);
                   }}
-                  className="w-full px-2.5 py-2 rounded-[10px] text-left flex items-center gap-2.5 transition cursor-pointer"
+                  className="w-full px-2.5 py-2 rounded-[10px] text-left flex items-center gap-2.5 cursor-pointer hover:bg-[var(--bg-hover)]"
                   style={
                     active
                       ? {
@@ -673,7 +673,7 @@ export function App() {
                       setAdView(sub.id as AppView);
                       setDrawerNodeId(null);
                     }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-[12.5px] flex items-center gap-2 transition cursor-pointer hover:bg-[var(--bg-hover)]"
+                    className="w-full px-2.5 py-1.5 rounded-lg text-[12.5px] flex items-center gap-2 cursor-pointer hover:bg-[var(--bg-hover)]"
                     style={
                       active
                         ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 600 }
@@ -707,7 +707,7 @@ export function App() {
               setToolboxTab('cheatsheet');
               setToolboxOpen(true);
             }}
-            className="w-full px-2.5 py-1.5 rounded-lg text-[12px] font-medium flex items-center gap-2 transition cursor-pointer hover:bg-[var(--bg-hover)]"
+            className="w-full px-2.5 py-1.5 rounded-lg text-[12px] font-medium flex items-center gap-2 cursor-pointer hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <Wrench className="w-3.5 h-3.5" style={{ color: 'var(--orange-solid)' }} />
@@ -725,7 +725,7 @@ export function App() {
               }
             }}
             title="将当前完整工具保存为独立 HTML，断网双击即可本地使用（不含任何已上传的隐私数据）"
-            className="w-full px-2.5 py-1.5 rounded-lg text-[12px] font-medium flex items-center gap-2 transition cursor-pointer hover:bg-[var(--bg-hover)]"
+            className="w-full px-2.5 py-1.5 rounded-lg text-[12px] font-medium flex items-center gap-2 cursor-pointer hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <Download className="w-3.5 h-3.5" style={{ color: 'var(--green)' }} />
@@ -735,7 +735,7 @@ export function App() {
           <button
             onClick={toggleTheme}
             aria-label="切换浅色/深色主题"
-            className="w-full px-2.5 py-1.5 rounded-lg text-[12px] font-medium flex items-center justify-between transition cursor-pointer hover:bg-[var(--bg-hover)]"
+            className="w-full px-2.5 py-1.5 rounded-lg text-[12px] font-medium flex items-center justify-between cursor-pointer hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <span className="inline-flex items-center gap-2">

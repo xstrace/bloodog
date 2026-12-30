@@ -14,6 +14,7 @@ import {
   FileUp,
   Focus,
   Globe,
+  Grid3x3,
   Layers,
   Lock,
   Network,
@@ -37,6 +38,7 @@ import {
 import { PcapFlowTopology } from './PcapFlowTopology';
 import { PcapSankeyChart } from './PcapSankeyChart';
 import { PcapTimelineChart } from './PcapTimelineChart';
+import { PcapTrafficMatrix } from './PcapTrafficMatrix';
 import { SeverityBadge, type ThemeMode } from './uiTheme';
 
 interface PcapAnalyzerViewProps {
@@ -149,7 +151,7 @@ export function PcapAnalyzerView({
   onHuntIoc,
 }: PcapAnalyzerViewProps) {
   const [tab, setTab] = useState<PcapTab>('visual');
-  const [visualMode, setVisualMode] = useState<'sankey' | 'topology'>('sankey');
+  const [visualMode, setVisualMode] = useState<'topology' | 'sankey' | 'matrix'>('topology');
   const [selectedIp, setSelectedIp] = useState<string | null>(null);
   const [flowQuery, setFlowQuery] = useState('');
   const [flowDir, setFlowDir] = useState<'all' | 'outbound' | 'internal' | 'suspicious'>('all');
@@ -396,7 +398,7 @@ export function PcapAnalyzerView({
                     onSelectCapture(cap.id);
                     setSelectedIp(null);
                   }}
-                  className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[12px] cursor-pointer transition"
+                  className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[12px] cursor-pointer"
                   style={
                     isSel
                       ? {
@@ -662,37 +664,57 @@ export function PcapAnalyzerView({
 
                 <div className="apple-segmented">
                   <button
+                    onClick={() => setVisualMode('topology')}
+                    data-active={visualMode === 'topology'}
+                    className="apple-segmented-item inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                  >
+                    <Network className="w-3.5 h-3.5" />
+                    流向拓扑画布 (Flow Map)
+                  </button>
+                  <button
                     onClick={() => setVisualMode('sankey')}
                     data-active={visualMode === 'sankey'}
-                    className="apple-segmented-item inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[12px]"
+                    className="apple-segmented-item inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
                   >
                     <Activity className="w-3.5 h-3.5" />
                     桑基流向图 (Sankey)
                   </button>
                   <button
-                    onClick={() => setVisualMode('topology')}
-                    data-active={visualMode === 'topology'}
-                    className="apple-segmented-item inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[12px]"
+                    onClick={() => setVisualMode('matrix')}
+                    data-active={visualMode === 'matrix'}
+                    className="apple-segmented-item inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
                   >
-                    <Network className="w-3.5 h-3.5" />
-                    通信拓扑图 (Graph)
+                    <Grid3x3 className="w-3.5 h-3.5" />
+                    通信热力矩阵 (Matrix)
                   </button>
                 </div>
               </div>
 
-              {visualMode === 'sankey' ? (
+              {visualMode === 'topology' ? (
+                <PcapFlowTopology
+                  edges={active.edges}
+                  hosts={active.hosts}
+                  flows={active.flows}
+                  findings={active.findings}
+                  theme={theme}
+                  selectedIp={selectedIp}
+                  onSelectIp={(ip) => setSelectedIp(ip)}
+                  onHuntIoc={onHuntIoc}
+                />
+              ) : visualMode === 'sankey' ? (
                 <PcapSankeyChart
                   links={active.sankeyLinks}
                   selectedIp={selectedIp}
                   onSelectIp={(ip) => setSelectedIp((prev) => (prev === ip ? null : ip))}
                 />
               ) : (
-                <PcapFlowTopology
+                <PcapTrafficMatrix
                   edges={active.edges}
                   hosts={active.hosts}
-                  theme={theme}
-                  selectedIp={selectedIp}
-                  onSelectIp={(ip) => setSelectedIp((prev) => (prev === ip ? null : ip))}
+                  onSelectIp={(ip) => {
+                    setSelectedIp((prev) => (prev === ip ? null : ip));
+                    setVisualMode('topology');
+                  }}
                 />
               )}
             </div>
